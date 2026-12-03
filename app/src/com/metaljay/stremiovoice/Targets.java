@@ -213,4 +213,13 @@ public final class Targets {
         if (target == WUPLAY) return "wuplay://" + type + "/" + imdbId;
         throw new IllegalArgumentException(target.id + " has no title link");
     }
+
+    /**
+     * True when the app must be started fresh for each title link. Nuvio (TV 1.x) opens a link that
+     * arrives while it is already running with "reuse the screen on top", so if a title page is
+     * showing it stays on that title and drops the new one.
+     */
+    public static boolean freshStartForTitle(Target target) {
+        return target == NUVIO;
+    }
 }

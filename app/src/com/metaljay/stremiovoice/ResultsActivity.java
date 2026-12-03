@@ -228,6 +228,7 @@ public class ResultsActivity extends Activity {
         Intent intent = new Intent(Intent.ACTION_VIEW, uri)
                 .setPackage(target.packageName)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        if (Targets.freshStartForTitle(target)) intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK);
         try {
             startActivity(intent);
             Log.i(VoiceService.TAG, "opened " + uri);

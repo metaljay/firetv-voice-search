@@ -75,6 +75,11 @@ public class TargetsTest {
         if (!ok) failures++;
         System.out.println((ok ? "PASS " : "FAIL ") + "WuPlay title link -> " + link);
 
+        // Nuvio keeps an open detail page when a second title link arrives, so it starts fresh.
+        ok = Targets.freshStartForTitle(Targets.NUVIO) && !Targets.freshStartForTitle(Targets.WUPLAY);
+        if (!ok) failures++;
+        System.out.println((ok ? "PASS " : "FAIL ") + "fresh start for Nuvio titles only");
+
         // ----- 2.5: saying the app's name -----
         check("named: play bluey on stremio", Targets.STREMIO, Targets.named("play bluey on stremio"));
         check("named: bluey on netflix (no-search app)", Targets.NETFLIX, Targets.named("bluey on netflix"));
