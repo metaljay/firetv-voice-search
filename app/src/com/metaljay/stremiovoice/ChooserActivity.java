@@ -128,6 +128,10 @@ public class ChooserActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        // Hidden test setting for Continue Watching's two update modes: "a" = when the stick goes to sleep
+        // only, "b" (default) = also a check each minute. Set with: am start -n .../.ChooserActivity --es cw_mode a
+        String mode = getIntent() == null ? null : getIntent().getStringExtra("cw_mode");
+        if ("a".equals(mode) || "b".equals(mode)) ContinueWatching.setMode(this, mode);
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);

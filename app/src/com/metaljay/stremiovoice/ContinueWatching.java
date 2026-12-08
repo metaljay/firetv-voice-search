@@ -50,6 +50,11 @@ final class ContinueWatching {
         requestUpdate(c, "switch");
     }
 
+    /** The two update modes being compared: "a" = on sleep only, "b" = on sleep and a check each minute. */
+    static void setMode(Context c, String mode) {
+        prefs(c).edit().putString("cw_mode", mode).commit();
+    }
+
     static boolean appOn(Context c, String app) {
         return !"0".equals(prefs(c).getString("cw_app_" + app, null));
     }
