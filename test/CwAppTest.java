@@ -1,0 +1,76 @@
+import com.metaljay.cw.Json;
+import com.metaljay.stremiovoice.CardTarget;
+import com.metaljay.stremiovoice.CwStatus;
+
+import java.io.ByteArrayOutputStream;
+import java.util.Base64;
+import java.util.Map;
+import java.util.zip.Inflater;
+
+/** What a card opens, and the words of the settings status line. */
+public class CwAppTest {
+
+    @SuppressWarnings("unchecked")
+    static Map<String, Object> entry(String json) { return (Map<String, Object>) Json.parse(json); }
+
+    static String unseal(String b64) throws Exception {
+        byte[] z = Base64.getDecoder().decode(b64);
+        Inflater inf = new Inflater();
+        inf.setInput(z);
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] buf = new byte[1024];
+        while (!inf.finished()) out.write(buf, 0, inf.inflate(buf));
+        return out.toString("UTF-8");
+    }
+
+    public static void main(String[] args) throws Exception {
+        // a series episode with a stream: the player link
+        String stream = "{\"url\":\"https://debrid.example.invalid/dl/x/file.mkv\",\"name\":\"Test\"}";
+        Map<String, Object> e = entry("{\"app\":\"stremio\",\"type\":\"series\",\"itemId\":\"tt1\",\"videoId\":\"tt1:2:3\",\"positionMs\":600000,\"nextUp\":false,"
+            + "\"launch\":{\"streamTransportUrl\":\"https://addon.example.invalid/m.json\",\"metaTransportUrl\":\"https://v3-cinemeta.strem.io/manifest.json\",\"stream\":" + stream + "}}");
+        String link = CardTarget.link(e);
+        CwKit.check("series with a stream: Stremio's player link", link != null && link.startsWith("stremio:///player/"));
+        String[] parts = link.substring("stremio:///player/".length()).split("/");
+        CwKit.eq("player link: six parts", 6, parts.length);
+        CwKit.eq("player link: type", "series", parts[3]);
+        CwKit.eq("player link: id", "tt1", parts[4]);
+        CwKit.eq("player link: episode id (':' encoded like JavaScript does)", "tt1%3A2%3A3", parts[5]);
+        CwKit.eq("player link: the stream, deflated and base64'd, decodes to the same JSON",
+                Json.write(Json.parse(stream)), unseal(java.net.URLDecoder.decode(parts[0], "UTF-8")));
+        CwKit.eq("player link: add-on address", "https%3A%2F%2Faddon.example.invalid%2Fm.json", parts[1]);
+
+        // a film
+        Map<String, Object> film = entry("{\"app\":\"stremio\",\"type\":\"movie\",\"itemId\":\"tt2\",\"videoId\":\"tt2\",\"nextUp\":false,"
+            + "\"launch\":{\"streamTransportUrl\":\"u\",\"metaTransportUrl\":\"m\",\"stream\":" + stream + "}}");
+        String fl = CardTarget.link(film);
+        CwKit.check("film with a stream: player link ending with the film's id twice", fl.startsWith("stremio:///player/") && fl.endsWith("/movie/tt2/tt2"));
+
+        // next episode and no stream: the episode's page
+        Map<String, Object> nx = entry("{\"app\":\"stremio\",\"type\":\"series\",\"itemId\":\"tt1\",\"videoId\":\"tt1:2:4\",\"nextUp\":true,\"launch\":{\"type\":\"series\",\"metaId\":\"tt1\"}}");
+        CwKit.eq("next episode: its page", "stremio:///detail/series/tt1/tt1%3A2%3A4", CardTarget.link(nx));
+        Map<String, Object> nx2 = entry("{\"app\":\"stremio\",\"type\":\"series\",\"itemId\":\"tt1\",\"videoId\":\"tt1:2:4\",\"nextUp\":true,\"launch\":{\"stream\":" + stream + "}}");
+        CwKit.check("next episode never uses a stream, even if one were there", CardTarget.link(nx2).startsWith("stremio:///detail/"));
+        Map<String, Object> bare = entry("{\"app\":\"stremio\",\"type\":\"movie\",\"itemId\":\"tt2\",\"videoId\":\"tt2\",\"nextUp\":false,\"launch\":{\"type\":\"movie\"}}");
+        CwKit.eq("no stream saved: the title's page", "stremio:///detail/movie/tt2", CardTarget.link(bare));
+
+        // not enough to go on
+        CwKit.check("unknown app: nothing", CardTarget.link(entry("{\"app\":\"zzz\",\"type\":\"movie\",\"itemId\":\"a\"}")) == null);
+        CwKit.check("no entry: nothing", CardTarget.link(null) == null);
+        CwKit.check("no id: nothing", CardTarget.link(entry("{\"app\":\"stremio\",\"type\":\"movie\"}")) == null);
+
+        // status line
+        CwKit.eq("status: master off", "Off", CwStatus.line(false, "state=on\n"));
+        CwKit.eq("status: on", "On", CwStatus.line(true, "state=on\nreason=\ncards=3\ntime=5\n"));
+        CwKit.eq("status: never run yet", "On", CwStatus.line(true, null));
+        CwKit.eq("status: paused, in the owner's words", "Continue Watching paused: Amazon's home screen changed",
+                CwStatus.line(true, "state=paused\nreason=the saved-card table changed\ncards=0\ntime=5\n"));
+        CwKit.check("status: error is plain", CwStatus.line(true, "state=error\nreason=x\n").startsWith("On ("));
+        CwKit.check("status: waiting is plain", CwStatus.line(true, "state=waiting\n").contains("waiting"));
+        CwKit.eq("status: time", 5L, CwStatus.time("state=on\ntime=5\n"));
+        CwKit.eq("status: no time", 0L, CwStatus.time("state=on\n"));
+        CwKit.eq("status: garbled time", 0L, CwStatus.time("time=abc\n"));
+        CwKit.check("paused() agrees", CwStatus.paused("state=paused\n") && !CwStatus.paused("state=on\n") && !CwStatus.paused(null));
+
+        CwKit.done("card target and status");
+    }
+}

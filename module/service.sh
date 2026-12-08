@@ -17,7 +17,11 @@
 #    - when the app has asked for it (a file called "alexa" in its folder), gives the voice
 #      button to real Alexa for 15 seconds, then takes it back;
 #    - switches the app's TiviMate helper (an accessibility helper limited to TiviMate) on
-#      while TiviMate is the chosen app, and off again otherwise.
+#      while TiviMate is the chosen app, and off again otherwise;
+#    - Continue Watching: when the app asks (a file called "cw_request": the screen went off, a
+#      card was removed, a setting changed), or a covered app's history changed (once a minute, in
+#      mode b), or 30 minutes have passed, runs the root helper cw.dex once and logs one line. It
+#      only runs while the home screen is not showing (see cw_home_showing).
 #
 # The app (no root) checks GitHub, downloads and proves the zip is genuine. This
 # script (root) does the rest. They talk through two files in the app's own
@@ -423,6 +427,109 @@ install_tile() {
     rm -f "$tmp"
 }
 
+# ---------- Continue Watching ----------
+
+CWDIR=/data/data/$PKG/files/cw          # the helper's working folder (owned by the app)
+CW_DEX="$MODDIR/cw.dex"                 # the root helper: runs once, then exits
+CW_STREMIO=/data/data/com.stremio.one/shared_prefs/core.xml
+CW_TICK=0          # seconds since the loop began (counted in calls, so a clock jump can't confuse it)
+CW_DUE=0           # 1: the home screen's row should be brought up to date
+CW_REASON=""       # why: sleep, remove, switch, minute, refresh, boot
+CW_NEXT=0          # the next tick at which to look again (only used while waiting for the home screen to go away)
+CW_TRIES=0         # runs in a row that found the row missing or failed
+CW_STAMPS=""       # modification dates of the covered apps' history files at the last look
+
+# Marks the row as due. The reason decides how soon to look at the home screen again.
+cw_due() {
+    CW_DUE=1
+    CW_REASON=$1
+    CW_NEXT=0
+}
+
+# Reads the request the app left ("cw_request": the reason word, first line) and clears it.
+cw_take_request() {
+    _cw_r=$(head -n 1 "$UPD/cw_request" 2>/dev/null | tr -d '\r' | tr -cd 'a-z')
+    rm -f "$UPD/cw_request"
+    cw_due "${_cw_r:-switch}"
+}
+
+# The dates of the history files of the covered apps, one line (empty if none exist).
+cw_stamps() {
+    stat -c %Y "$CW_STREMIO" 2>/dev/null
+}
+
+# Every minute, in mode b only: has a covered app's history changed since the last look?
+cw_minute_check() {
+    [ "$(pref cw_mode)" = a ] && return 0
+    [ "$(pref cw_master)" = 0 ] && return 0
+    _cw_now=$(cw_stamps)
+    if [ "$_cw_now" != "$CW_STAMPS" ]; then
+        # The first look only records; later ones that differ mean something was watched.
+        [ -n "$CW_STAMPS" ] && cw_due minute
+        CW_STAMPS=$_cw_now
+    fi
+}
+
+# Is the home screen on the screen right now? Only then is it NOT safe to change its row (Amazon's
+# own refresh, and ours, are only noticed while it is in the background). The screen being off
+# counts as the background: the home screen app is still the "resumed" one then, so the power state
+# is looked at first.
+cw_home_showing() {
+    _cw_w=$(dumpsys power 2>/dev/null | grep -m1 'mWakefulness=')
+    case "$_cw_w" in *Awake*) ;; *) return 1 ;; esac
+    _cw_top=$(dumpsys activity activities 2>/dev/null | grep -m1 'ResumedActivity')
+    case "$_cw_top" in *com.amazon.tv.launcher*) return 0 ;; esac
+    return 1
+}
+
+# Gives the helper's working folder the app's owner, and its files too (the helper runs as root).
+cw_own() {
+    _cw_uid=$(stat -c %u "$UPD" 2>/dev/null)
+    [ -d "$CWDIR" ] || mkdir -p "$CWDIR"
+    [ -n "$_cw_uid" ] && chown "$_cw_uid:$_cw_uid" "$CWDIR"
+    chcon --reference="$UPD" "$CWDIR" 2>/dev/null
+    chmod 700 "$CWDIR"
+    for _cw_f in "$CWDIR"/*; do
+        [ -f "$_cw_f" ] && own "$_cw_f"
+    done
+}
+
+# Runs the helper once if it is due and the home screen allows it.
+cw_maybe_run() {
+    [ "$CW_DUE" = 1 ] || return 0
+    [ "$CW_TICK" -ge "$CW_NEXT" ] || return 0
+    [ -f "$CW_DEX" ] || { CW_DUE=0; return 0; }
+    if cw_home_showing; then
+        # hold it until the home screen next goes to the background
+        case "$CW_REASON" in sleep|remove) CW_NEXT=$((CW_TICK + 2)) ;; *) CW_NEXT=$((CW_TICK + 10)) ;; esac
+        return 0
+    fi
+    cw_own
+    _cw_out=$(CLASSPATH="$CW_DEX" app_process /system/bin com.metaljay.cw.Main run 2>&1 | tail -n 1)
+    cw_own
+    say "$_cw_out [$CW_REASON]"
+    case "$_cw_out" in
+        *"state=waiting"*|*"state=error"*)
+            # the row was missing (Amazon is downloading it again) or something failed: try again shortly, a few times
+            CW_TRIES=$((CW_TRIES + 1))
+            if [ "$CW_TRIES" -lt 4 ]; then CW_NEXT=$((CW_TICK + 30)); else CW_DUE=0; CW_TRIES=0; fi
+            ;;
+        *)
+            CW_DUE=0
+            CW_TRIES=0
+            ;;
+    esac
+}
+
+# Called once a second.
+cw_tick() {
+    CW_TICK=$((CW_TICK + 1))
+    [ -f "$UPD/cw_request" ] && cw_take_request
+    [ $((CW_TICK % 60)) -eq 0 ] && cw_minute_check
+    [ $((CW_TICK % 1800)) -eq 0 ] && cw_due refresh
+    cw_maybe_run
+}
+
 # ---------- start ----------
 
 # Wait for the system to finish booting.
@@ -449,6 +556,7 @@ install_tile
 am start-foreground-service -n "$SERVICE" >/dev/null 2>&1
 say "started"
 sleep 3
+cw_due boot
 
 alive_run=0   # checks in a row that the app was running
 dead=0        # checks that found it not running (trial only)
@@ -490,6 +598,7 @@ while true; do
         sleep 1
         check_alexa
         sync_helper
+        cw_tick
         wait_tick=$((wait_tick + 1))
     done
 done

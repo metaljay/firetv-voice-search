@@ -120,6 +120,20 @@ public class VoiceService extends Service {
         }
     };
 
+    /**
+     * The stick going to sleep (TV off, or the sleep timer): the moment Continue Watching brings the
+     * home screen's row up to date, because the home screen isn't showing then. Only a request file
+     * is written; the add-on's root script does the rest (and only if it is switched on).
+     */
+    private final BroadcastReceiver screenReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (intent != null && Intent.ACTION_SCREEN_OFF.equals(intent.getAction()) && ContinueWatching.masterOn(context)) {
+                ContinueWatching.requestUpdate(context, "sleep");
+            }
+        }
+    };
+
     private final BroadcastReceiver keyReceiver = new BroadcastReceiver() {
         @Override
         @SuppressWarnings("deprecation") // the typed overload only exists from Android 13; the stick runs 11
@@ -145,6 +159,7 @@ public class VoiceService extends Service {
         bar = new ListeningBar(this);
         startInForeground();
         registerReceiver(keyReceiver, new IntentFilter(ACTION_KEY_INFO));
+        registerReceiver(screenReceiver, new IntentFilter(Intent.ACTION_SCREEN_OFF));
         IntentFilter packages = new IntentFilter();
         packages.addAction(Intent.ACTION_PACKAGE_ADDED);
         packages.addAction(Intent.ACTION_PACKAGE_REMOVED);
@@ -197,6 +212,7 @@ public class VoiceService extends Service {
         try {
             unregisterReceiver(keyReceiver);
             unregisterReceiver(packageReceiver);
+            unregisterReceiver(screenReceiver);
         } catch (RuntimeException ignored) {
             // Not registered; nothing to undo.
         }

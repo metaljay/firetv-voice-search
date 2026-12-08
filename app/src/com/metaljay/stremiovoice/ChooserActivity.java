@@ -239,6 +239,7 @@ public class ChooserActivity extends Activity {
             pair.addView(gap, glp);
         }
         if (current == Targets.TIVIMATE) rows.addView(prewarmRow()); // TiviMate's own setting
+        rows.addView(cwRow());
         if (focus == null && rows.getChildCount() > 1) focus = rows.getChildAt(1); // the first app line
         if (focus != null) focus.requestFocus();
 
@@ -389,6 +390,116 @@ public class ChooserActivity extends Activity {
             }
         });
         return row;
+    }
+
+    /**
+     * Continue Watching: one row with the master switch and, on the right, what it is doing (On, Off,
+     * or paused because Amazon's home screen changed). Under it one switch per covered app that is
+     * installed, all on by default. A press flips a switch and saves at once; the add-on updates the
+     * home screen's row the next time the home screen isn't showing.
+     */
+    private View cwRow() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        blp.bottomMargin = dp(7);
+        box.setLayoutParams(blp);
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(24), dp(7), dp(24), dp(7));
+        final GradientDrawable bg = new GradientDrawable();
+        bg.setColor(CARD);
+        bg.setCornerRadius(dp(16));
+        row.setBackground(bg);
+
+        LinearLayout words = new LinearLayout(this);
+        words.setOrientation(LinearLayout.VERTICAL);
+        words.addView(text("Continue Watching", 21, Color.WHITE));
+        final TextView status = text(ContinueWatching.statusLine(this), 15, GREY);
+        status.setSingleLine(true);
+        status.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        words.addView(status);
+        row.addView(words, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        final TextView value = text(ContinueWatching.masterOn(this) ? "On" : "Off", 24, ACCENT);
+        value.setTypeface(Typeface.DEFAULT_BOLD);
+        row.addView(value);
+        row.setFocusable(true);
+        row.setOnFocusChangeListener(new View.OnFocusChangeListener() {
+            @Override
+            public void onFocusChange(View v, boolean hasFocus) {
+                bg.setStroke(hasFocus ? dp(4) : 0, Color.WHITE);
+            }
+        });
+        row.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                boolean on = !ContinueWatching.masterOn(ChooserActivity.this);
+                ContinueWatching.setMaster(ChooserActivity.this, on);
+                value.setText(on ? "On" : "Off");
+                status.setText(ContinueWatching.statusLine(ChooserActivity.this));
+                saved.setText("Saved \u2713  Continue Watching is " + (on ? "on." : "off."));
+                refresh(null);
+            }
+        });
+        box.addView(row);
+
+        if (ContinueWatching.masterOn(this)) {
+            LinearLayout apps = new LinearLayout(this);
+            apps.setOrientation(LinearLayout.HORIZONTAL);
+            apps.setPadding(dp(24), dp(5), 0, 0);
+            for (final String id : ContinueWatching.COVERED) {
+                final Targets.Target t = Targets.byId(id);
+                if (t == null || !isInstalled(this, t.packageName)) continue;
+                apps.addView(cwAppChip(t));
+            }
+            if (apps.getChildCount() > 0) box.addView(apps);
+        }
+        return box;
+    }
+
+    /** One covered app's switch under Continue Watching: "Stremio  On". */
+    private View cwAppChip(final Targets.Target t) {
+        final TextView chip = text("", 17, Color.WHITE);
+        chip.setPadding(dp(18), dp(5), dp(18), dp(5));
+        chip.setSingleLine(true);
+        final GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(14));
+        chip.setBackground(bg);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.rightMargin = dp(10);
+        chip.setLayoutParams(lp);
+        chip.setFocusable(true);
+        final Runnable paint = new Runnable() {
+            @Override
+            public void run() {
+                boolean on = ContinueWatching.appOn(ChooserActivity.this, t.id);
+                chip.setText(t.name + "  " + (on ? "On" : "Off"));
+                bg.setColor(on ? CARD : 0xFF0F1524);
+                chip.setTextColor(on ? Color.WHITE : GREY);
+            }
+        };
+        paint.run();
+        chip.setOnFocusChangeListener(new View.OnFocusChangeListener() {
+            @Override
+            public void onFocusChange(View v, boolean hasFocus) {
+                bg.setStroke(hasFocus ? dp(3) : 0, Color.WHITE);
+            }
+        });
+        chip.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                ContinueWatching.setAppOn(ChooserActivity.this, t.id, !ContinueWatching.appOn(ChooserActivity.this, t.id));
+                paint.run();
+                saved.setText("Saved \u2713  Continue Watching for " + t.name + " is "
+                        + (ContinueWatching.appOn(ChooserActivity.this, t.id) ? "on." : "off."));
+            }
+        });
+        return chip;
     }
 
     /** The line under the title: what the ticked app is for, which depends on "Say the app's name". */

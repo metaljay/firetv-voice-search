@@ -5,8 +5,8 @@
 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.metaljay.stremiovoice"
-    android:versionCode="12"
-    android:versionName="2.7.1">
+    android:versionCode="13"
+    android:versionName="2.8.0">
 
     <uses-sdk
         android:minSdkVersion="28"
@@ -97,6 +97,18 @@
             android:name=".UpdateJob"
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
+
+        <!-- The link on every Continue Watching card on the home screen's row. Exported, because the
+             home screen starts it. It takes only an opaque card id and does nothing but open that one
+             card's title in its app, or remove that card. Has no screen of its own except a brief
+             "Removing" cover. -->
+        <activity
+            android:name=".CardActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity="com.metaljay.stremiovoice.card"
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen" />
 
         <!-- The pick-list, opened only by the service. -->
         <activity

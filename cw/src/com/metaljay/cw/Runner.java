@@ -1,0 +1,161 @@
+package com.metaljay.cw;
+
+import java.io.File;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * One whole Continue Watching run, with everything outside it passed in: read the settings, read
+ * each covered app's history, choose the cards, save the private index the cards' links use, and
+ * hand the cards to {@link Engine}. No Android classes, so it is tested on the Mac with fake
+ * stores, a temporary folder and a fixture history file.
+ */
+public final class Runner {
+
+    private Runner() { }
+
+    public static final class Env {
+        public File prefs;          // shared_prefs/voice_search.xml
+        public File stremioCore;    // Stremio's shared_prefs/core.xml
+        public File cwDir;          // files/cw (the add-on's private working folder)
+        public long now;
+        public Engine.Meta meta;    // null: no next-episode lookups
+        public Store store;
+        public Engine.Signal signal;
+        public Engine.Ids ids;
+    }
+
+    /** What happened, in one line with no titles in it (it goes to the module log). */
+    public static final class Outcome {
+        public String state;   // on, off, paused, waiting, error
+        public String reason = "";
+        public int cards;
+        public boolean wrote;
+        public String line() {
+            return "state=" + state + " cards=" + cards + " wrote=" + (wrote ? 1 : 0) + (reason.isEmpty() ? "" : " reason=" + reason);
+        }
+    }
+
+    public static Outcome run(Env e) {
+        Outcome out = new Outcome();
+        Config cfg = Config.parse(readText(e.prefs));
+        boolean master = cfg.master();
+
+        Map<String, Long> removed = readRemoved(new File(e.cwDir, "removed.json"), e.now);
+        List<WatchItem> items = new ArrayList<WatchItem>();
+        String readNote = "";
+        if (master && cfg.appOn(WatchItem.STREMIO) && e.stremioCore != null && e.stremioCore.isFile()) {
+            try {
+                items.addAll(StremioReader.readFile(e.stremioCore));
+            } catch (IOException | RuntimeException ex) {
+                readNote = "Stremio's history couldn't be read";
+            }
+        }
+        if (!items.isEmpty() && e.meta != null) Engine.resolveNext(items, e.now, e.meta);
+        List<WatchItem> picks = master ? CardPicker.pick(items, removed, e.now) : new ArrayList<WatchItem>();
+
+        // The index first: a press must always find its card, even one written a moment ago.
+        try {
+            writeIndex(new File(e.cwDir, "cards.json"), picks);
+        } catch (IOException ex) {
+            out.state = "error";
+            out.reason = "couldn't save the card index";
+            writeStatus(e, out);
+            return out;
+        }
+
+        Engine.Result r = Engine.run(e.store, e.signal, e.ids, picks, e.now);
+        out.cards = r.cards.size();
+        out.wrote = r.wrote();
+        if (Engine.PAUSED.equals(r.state)) {
+            out.state = "paused";
+            out.reason = r.detail;
+        } else if (Engine.WAITING.equals(r.state)) {
+            out.state = "waiting";
+            out.reason = r.detail;
+        } else if (Engine.ERROR.equals(r.state)) {
+            out.state = "error";
+            out.reason = r.detail;
+        } else {
+            out.state = master ? "on" : "off";
+            out.reason = readNote;
+        }
+        writeStatus(e, out);
+        return out;
+    }
+
+    // ---------------------------------------------------------------- files
+
+    static String readText(File f) {
+        try {
+            return f != null && f.isFile() ? new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8) : null;
+        } catch (IOException ex) {
+            return null;
+        }
+    }
+
+    static void writeAtomic(File f, String text) throws IOException {
+        File dir = f.getParentFile();
+        if (dir != null && !dir.isDirectory() && !dir.mkdirs()) throw new IOException("no folder");
+        File tmp = new File(f.getPath() + ".tmp");
+        Files.write(tmp.toPath(), text.getBytes(StandardCharsets.UTF_8));
+        Files.move(tmp.toPath(), f.toPath(), StandardCopyOption.REPLACE_EXISTING);
+    }
+
+    /** Titles the owner removed, with when. Entries older than 90 days are forgotten (the title has expired by then anyway). */
+    public static Map<String, Long> readRemoved(File f, long now) {
+        Map<String, Long> out = new HashMap<String, Long>();
+        String text = readText(f);
+        if (text == null) return out;
+        try {
+            Map<String, Object> m = Json.map(Json.parse(text));
+            if (m == null) return out;
+            for (Map.Entry<String, Object> en : m.entrySet()) {
+                long at = Json.num(en.getValue(), 0);
+                if (at > 0 && now - at < 90L * 24 * 60 * 60 * 1000) out.put(en.getKey(), Long.valueOf(at));
+            }
+        } catch (RuntimeException ex) {
+            return new HashMap<String, Long>();
+        }
+        return out;
+    }
+
+    /**
+     * The private index the card links look things up in: card id → what to open. It holds stream
+     * addresses (which can include logins), so it stays in the add-on's own folder.
+     */
+    static void writeIndex(File f, List<WatchItem> picks) throws IOException {
+        Map<String, Object> cards = new LinkedHashMap<String, Object>();
+        for (WatchItem w : picks) {
+            Map<String, Object> c = new LinkedHashMap<String, Object>();
+            c.put("app", w.app);
+            c.put("itemId", w.itemId);
+            c.put("type", w.type);
+            c.put("videoId", w.videoId);
+            c.put("positionMs", Long.valueOf(w.positionMs));
+            c.put("nextUp", Boolean.valueOf(w.nextUp));
+            c.put("launch", w.launch);
+            cards.put(w.cardId(), c);
+        }
+        Map<String, Object> root = new LinkedHashMap<String, Object>();
+        root.put("v", Long.valueOf(1));
+        root.put("cards", cards);
+        writeAtomic(f, Json.write(root));
+    }
+
+    static void writeStatus(Env e, Outcome o) {
+        try {
+            writeAtomic(new File(e.cwDir, "status"),
+                    "state=" + o.state + "\nreason=" + o.reason.replace('\n', ' ') + "\ncards=" + o.cards + "\ntime=" + e.now + "\n");
+        } catch (IOException ignored) {
+            // the settings screen then just shows no status
+        }
+    }
+}

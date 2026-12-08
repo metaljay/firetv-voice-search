@@ -9,7 +9,8 @@
 #   build/VoiceSearchTile.apk  the setup app (tile + setup screens), an ordinary APK
 #   build/VoiceSearch.apk      the same file under the name releases carry (what an app
 #                              store such as OpenShelf lists)
-#   build/voice_search.zip    the Magisk add-on (carries both), signed so the app's
+#   build/cw.dex              the root helper for Continue Watching (cw/src), carried by the zip
+#   build/voice_search.zip    the Magisk add-on (carries all of them), signed so the app's
 #                              updater accepts it
 #   build/stremio_voice.zip   the same file under its old name. Attach BOTH to every
 #                              release: 2.3 and earlier only look for the old name.
@@ -31,6 +32,13 @@ KEYTOOL="$JAVA_HOME/bin/keytool"
 JARSIGNER="$JAVA_HOME/bin/jarsigner"
 
 APP_SRC=app/src
+# Continue Watching's root helper. The classes below use no Android classes, so the Mac tests
+# compile them; SqlStore, AndroidSignal and Main touch the stick and are only built into cw.dex.
+CW_SRC=cw/src/com/metaljay/cw
+CW_PURE=""
+for f in Smile Json WatchItem CardPicker StremioReader NextEpisode Card RowWriter Store SetupCheck Engine Config NextCache Cinemeta Runner; do
+    CW_PURE="$CW_PURE $CW_SRC/$f.java"
+done
 KEYSTORE=debug.keystore
 KEY_ALIAS=stremiovoice
 KEY_PASS=android
@@ -53,6 +61,9 @@ run_tests() {
         "$APP_SRC/com/metaljay/stremiovoice/TiviMatePrewarm.java" \
         "$APP_SRC/com/metaljay/stremiovoice/Redactor.java" \
         "$APP_SRC/com/metaljay/stremiovoice/ReportBuilder.java" \
+        $APP_SRC/com/metaljay/stremiovoice/CardTarget.java $APP_SRC/com/metaljay/stremiovoice/CwStatus.java test/CwAppTest.java \
+        $CW_PURE test/CwKit.java test/CwSmileTest.java test/CwPickerTest.java test/CwReaderTest.java \
+        test/CwRowTest.java test/CwRunnerTest.java test/CwMiscTest.java \
         tile/src/com/metaljay/voicesearchtile/DeviceSupport.java test/DeviceSupportTest.java \
         test/RedactorTest.java test/ReportBuilderTest.java \
         test/QueryCleanerTest.java test/TargetsTest.java test/ResultRankerTest.java \
@@ -70,12 +81,17 @@ run_tests() {
     "$JAVA" -cp build/test-classes RedactorTest
     "$JAVA" -cp build/test-classes ReportBuilderTest
     "$JAVA" -cp build/test-classes DeviceSupportTest
+    for t in CwSmileTest CwPickerTest CwReaderTest CwRowTest CwRunnerTest CwMiscTest CwAppTest; do
+        "$JAVA" -cp build/test-classes "$t"
+    done
     echo "== Accessibility-list tests (plain sh)"
     sh test/a11y_list_test.sh
     echo "== Setup-app install rule tests (plain sh)"
     sh test/tile_check_test.sh
     echo "== Remove request tests (plain sh)"
     sh test/remove_request_test.sh
+    echo "== Continue Watching script tests (plain sh)"
+    sh test/cw_script_test.sh
     echo "== Boot guard tests (plain sh)"
     sh test/check_whitelist_test.sh
     echo "== Token scan tests (plain sh)"
@@ -97,7 +113,7 @@ build_apk() {
     mkdir -p build/classes build/dex build/apk
     # shellcheck disable=SC2046
     "$JAVAC" --release 8 -Xlint:-options -Xlint:all -d build/classes \
-        -classpath "$ANDROID_JAR" $(find "$APP_SRC" -name '*.java')
+        -classpath "$ANDROID_JAR" $(find "$APP_SRC" -name '*.java') "$CW_SRC/Json.java"
 
     echo "== Dex"
     "$BUILD_TOOLS/d8" --lib "$ANDROID_JAR" --min-api 28 --output build/dex \
@@ -166,6 +182,18 @@ build_tile() {
     echo "Built build/VoiceSearchTile.apk and build/VoiceSearch.apk (versionCode $(cat build/tile.version))"
 }
 
+build_cw() {
+    echo "== Continue Watching helper (cw.dex)"
+    rm -rf build/cw && mkdir -p build/cw/classes build/cw/dex
+    # shellcheck disable=SC2046
+    "$JAVAC" --release 8 -Xlint:-options -Xlint:all -d build/cw/classes \
+        -classpath "$ANDROID_JAR" $(find cw/src -name '*.java')
+    "$BUILD_TOOLS/d8" --lib "$ANDROID_JAR" --min-api 28 --output build/cw/dex \
+        $(find build/cw/classes -name '*.class')
+    cp build/cw/dex/classes.dex build/cw.dex
+    echo "Built build/cw.dex"
+}
+
 build_module() {
     echo "== Add-on zip"
     rm -rf build/module build/voice_search.zip build/stremio_voice.zip
@@ -175,7 +203,8 @@ build_module() {
     mkdir -p build/module/tile
     cp build/VoiceSearchTile.apk build/module/tile/VoiceSearchTile.apk
     cp build/tile.version build/module/tile.version
-    (cd build/module && zip -q -X -D -r ../voice_search.zip module.prop post-fs-data.sh service.sh a11y_list.sh tile_check.sh tile.version uninstall.sh system tile)
+    cp build/cw.dex build/module/cw.dex
+    (cd build/module && zip -q -X -D -r ../voice_search.zip module.prop post-fs-data.sh service.sh a11y_list.sh tile_check.sh tile.version uninstall.sh cw.dex system tile)
     # Sign the zip as a jar with the key that signs the app. The app refuses an update
     # zip unless it carries this signature (see PackageVerifier). Magisk skips META-INF,
     # so the signature files do not end up in the installed module.
@@ -198,6 +227,7 @@ case "${1:-build}" in
         run_tests
         build_apk
         build_tile
+        build_cw
         build_module
         ;;
     *)
