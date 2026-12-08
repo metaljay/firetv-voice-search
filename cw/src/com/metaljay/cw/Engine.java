@@ -72,7 +72,7 @@ public final class Engine {
                     WatchItem nx = new WatchItem();
                     nx.app = it.app; nx.itemId = it.itemId; nx.type = it.type; nx.title = it.title;
                     nx.videoId = v.id; nx.season = v.season; nx.episode = v.episode; nx.episodeTitle = v.title;
-                    nx.posterUrl = it.posterUrl; nx.backdropUrl = it.backdropUrl; nx.year = it.year;
+                    nx.posterUrl = it.posterUrl; nx.backdropUrl = it.backdropUrl; nx.logoUrl = it.logoUrl; nx.year = it.year;
                     nx.launch.put("type", it.type);
                     nx.launch.put("metaId", it.itemId);
                     nx.launch.put("videoId", v.id);

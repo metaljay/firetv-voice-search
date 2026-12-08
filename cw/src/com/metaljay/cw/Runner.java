@@ -30,6 +30,7 @@ public final class Runner {
         public Store store;
         public Engine.Signal signal;
         public Engine.Ids ids;
+        public Art.Maker art;       // draws each card's picture; null: cards keep their web address
     }
 
     /** What happened, in one line with no titles in it (it goes to the module log). */
@@ -60,6 +61,21 @@ public final class Runner {
         }
         if (!items.isEmpty() && e.meta != null) Engine.resolveNext(items, e.now, e.meta);
         List<WatchItem> picks = master ? CardPicker.pick(items, removed, e.now) : new ArrayList<WatchItem>();
+
+        if (e.art != null) {
+            for (WatchItem w : picks) {
+                try {
+                    w.art = e.art.make(w);
+                } catch (RuntimeException ex) {
+                    w.art = null;   // the card keeps its web address
+                }
+            }
+            try {
+                e.art.tidy(picks);
+            } catch (RuntimeException ignored) {
+                // old pictures stay a little longer
+            }
+        }
 
         // The index first: a press must always find its card, even one written a moment ago.
         try {

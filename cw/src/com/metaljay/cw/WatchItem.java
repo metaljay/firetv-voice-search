@@ -36,6 +36,10 @@ public final class WatchItem {
     /** https only; the writer ignores anything else. */
     public String posterUrl;
     public String backdropUrl;
+    /** The title's logo (a transparent picture), https only; drawn onto the card picture. */
+    public String logoUrl;
+    /** The finished card picture made by Voice Search on the stick (an absolute file path), or null. */
+    public String art;
     public int year;
     /** For a finished episode: what comes next. Null if there is nothing after it. */
     public WatchItem next;
@@ -75,7 +79,7 @@ public final class WatchItem {
         c.app = app; c.itemId = itemId; c.type = type; c.title = title; c.videoId = videoId;
         c.season = season; c.episode = episode; c.episodeTitle = episodeTitle;
         c.positionMs = positionMs; c.durationMs = durationMs; c.lastWatchedMs = lastWatchedMs;
-        c.posterUrl = posterUrl; c.backdropUrl = backdropUrl; c.year = year;
+        c.posterUrl = posterUrl; c.backdropUrl = backdropUrl; c.logoUrl = logoUrl; c.art = art; c.year = year;
         c.next = next; c.nextUp = nextUp; c.nextUnknown = nextUnknown;
         c.launch = new LinkedHashMap<String, Object>(launch);
         return c;

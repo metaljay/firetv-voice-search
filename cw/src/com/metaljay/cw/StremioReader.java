@@ -109,6 +109,7 @@ public final class StremioReader {
             String poster = Json.str(m.get("poster"));
             w.posterUrl = https(poster);
             w.backdropUrl = backdrop(id);
+            w.logoUrl = logo(id);
             w.launch.put("type", w.type);
             w.launch.put("metaId", id);
             w.launch.put("videoId", w.videoId);
@@ -144,6 +145,12 @@ public final class StremioReader {
     static String backdrop(String id) {
         return id != null && IMDB.matcher(id).matches()
                 ? "https://images.metahub.space/background/medium/" + id + "/img" : null;
+    }
+
+    /** Stremio's own logo service (a transparent picture), by IMDb id. */
+    static String logo(String id) {
+        return id != null && IMDB.matcher(id).matches()
+                ? "https://images.metahub.space/logo/medium/" + id + "/img" : null;
     }
 
     /** The streams record of one title, for tests and the index. */

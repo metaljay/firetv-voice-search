@@ -18,6 +18,12 @@ final class AndroidSignal implements Engine.Signal {
     static final String HOME = "com.amazon.tv.launcher";
     static final String RECEIVER = "com.amazon.tv.mediabrowse.CacheBustingAsynchronousReceiver";
     static final String ACTION = "com.amazon.dcp.messaging.topic.com.amazon.dcp.messaging.topic.ftvlauncher.cache.expire.async";
+    /**
+     * The receiver works through its message in the background, and a message that finds the row still
+     * tagged deletes it (and Amazon's list comes back). The caller puts the tag back right after
+     * send(), so send() waits until the receiver has had time to read the row.
+     */
+    static final long SETTLE_MS = 2500;
     static final String PAYLOAD = "{\"operationType\":\"expire\",\"tags\":[\"" + RowWriter.ROW_TAG + "\"]}";
 
     @Override
@@ -49,6 +55,7 @@ final class AndroidSignal implements Engine.Signal {
             if (m.getName().equals("broadcastIntentWithFeature") && m.getParameterTypes().length == 14) {
                 Object r = m.invoke(am, null, null, i, null, null, 0, null, null, null, -1, null, false, false, 0);
                 if (r instanceof Integer && ((Integer) r).intValue() != 0) throw new IllegalStateException("the signal was refused (" + r + ")");
+                Thread.sleep(SETTLE_MS);
                 return;
             }
         }

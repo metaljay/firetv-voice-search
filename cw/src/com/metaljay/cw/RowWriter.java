@@ -54,8 +54,8 @@ public final class RowWriter {
 
     /** Null if the title has no usable (https) artwork: such a card is skipped. */
     public static Card build(WatchItem it, long now) {
-        String image = it.backdropUrl != null ? it.backdropUrl : it.posterUrl;
-        if (image == null || !image.startsWith("https://") || it.title == null) return null;
+        String image = it.art != null ? it.art : it.backdropUrl != null ? it.backdropUrl : it.posterUrl;
+        if (image == null || !(image.startsWith("https://") || image.startsWith("/storage/")) || it.title == null) return null;
 
         String header = null;
         if (it.isSeries() && it.season > 0 && it.episode > 0) header = "Season " + it.season + ", Episode " + it.episode;

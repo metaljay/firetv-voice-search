@@ -58,6 +58,7 @@ public final class Main {
             e.cwDir.mkdirs();
             e.meta = new Cinemeta(new File(e.cwDir, "next.json"), e.now);
             store = new SqlStore(dbPath);
+            if (!flag(args, "noart")) e.art = new ArtComposer();
             e.store = store;
             final AndroidSignal real = new AndroidSignal();
             e.signal = flag(args, "nosignal") ? new Engine.Signal() {

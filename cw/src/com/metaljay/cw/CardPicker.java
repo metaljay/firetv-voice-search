@@ -77,6 +77,7 @@ public final class CardPicker {
                 if (n.title == null) n.title = it.title;
                 if (n.posterUrl == null) n.posterUrl = it.posterUrl;
                 if (n.backdropUrl == null) n.backdropUrl = it.backdropUrl;
+                if (n.logoUrl == null) n.logoUrl = it.logoUrl;
                 if (n.year == 0) n.year = it.year;
                 return n;
             }
