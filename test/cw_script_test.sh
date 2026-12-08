@@ -36,16 +36,17 @@ eval "$(extract cw_due)"
 eval "$(extract cw_take_request)"
 eval "$(extract cw_stamps)"
 eval "$(extract cw_minute_check)"
+eval "$(extract cw_wake_check)"
 eval "$(extract cw_home_showing)"
 eval "$(extract cw_own)"
 eval "$(extract cw_maybe_run)"
 eval "$(extract cw_tick)"
-for f in cw_due cw_take_request cw_stamps cw_minute_check cw_home_showing cw_own cw_maybe_run cw_tick; do
+for f in cw_due cw_take_request cw_stamps cw_minute_check cw_wake_check cw_home_showing cw_own cw_maybe_run cw_tick; do
     [ -n "$(extract $f)" ] || { echo "FAIL could not find $f in service.sh"; exit 1; }
 done
 cw_stamps() { echo "$STAMP"; }   # the real one uses the device's stat
 
-CW_TICK=0; CW_DUE=0; CW_REASON=""; CW_NEXT=0; CW_TRIES=0; CW_STAMPS=""
+CW_TICK=0; CW_DUE=0; CW_REASON=""; CW_NEXT=0; CW_TRIES=0; CW_STAMPS=""; CW_AWAKE=1
 
 # --- the app's request file
 echo "sleep" > "$UPD/cw_request"
@@ -139,7 +140,7 @@ TOP="mResumedActivity: ActivityRecord{2 u0 com.stremio.one/.MainActivity t2}"
 CW_TICK=$((CW_NEXT - 1)); cw_tick
 check "refresh: runs once the home screen is away" 1 "$(runs)"
 
-# --- the row missing or an error: try again a few times, then give up
+# --- the row missing: keeps trying (30 s four times, then every minute, 25 tries in all)
 CW_TICK=0; CW_DUE=0; : > "$RUNSF"; OUT="cw: state=waiting cards=0 wrote=0 reason=the row isn't saved right now wall=500ms"
 cw_due sleep
 cw_tick
@@ -148,9 +149,32 @@ check "waiting: still due" 1 "$CW_DUE"
 check "waiting: tries again in 30 s" $((CW_TICK + 30)) "$CW_NEXT"
 CW_TICK=$((CW_NEXT - 1)); cw_tick
 CW_TICK=$((CW_NEXT - 1)); cw_tick
+check "waiting: third try is 30 s on" 3 "$(runs)"
+check "waiting: fourth try is 30 s on" $((CW_TICK + 30)) "$CW_NEXT"
 CW_TICK=$((CW_NEXT - 1)); cw_tick
-check "waiting: gives up after four tries" 4 "$(runs)"
+check "waiting: after four tries it goes to every minute" $((CW_TICK + 60)) "$CW_NEXT"
+check "waiting: still due after four tries" 1 "$CW_DUE"
+n=4
+while [ "$CW_DUE" = 1 ] && [ "$n" -lt 40 ]; do CW_TICK=$((CW_NEXT - 1)); cw_tick; n=$((n + 1)); done
+check "waiting: gives up after 25 tries" 25 "$(runs)"
 check "waiting: and is no longer due" 0 "$CW_DUE"
+# a failure is retried only four times
+CW_TICK=0; : > "$RUNSF"; OUT="cw: state=error cards=0 wrote=0 reason=boom wall=500ms"
+cw_due sleep
+n=0
+while [ "$CW_DUE" = 1 ] && [ "$n" -lt 40 ]; do CW_TICK=$((CW_NEXT > CW_TICK ? CW_NEXT - 1 : CW_TICK)); cw_tick; n=$((n + 1)); done
+check "error: gives up after four tries" 4 "$(runs)"
+# a wake: off then on makes it due; staying on or staying off doesn't
+CW_DUE=0; CW_AWAKE=1; PREF_MASTER=""; POWER="mWakefulness=Asleep"; cw_wake_check
+check "wake: asleep doesn't start it" "0 0" "$CW_DUE $CW_AWAKE"
+POWER="mWakefulness=Awake"; cw_wake_check
+check "wake: coming on makes it due" "1 1 wake" "$CW_DUE $CW_AWAKE $CW_REASON"
+CW_DUE=0; cw_wake_check
+check "wake: staying on doesn't" "0" "$CW_DUE"
+POWER="mWakefulness=Asleep"; cw_wake_check; POWER="mWakefulness=Awake"; PREF_MASTER=0; cw_wake_check
+check "wake: master switch off does nothing" "0" "$CW_DUE"
+PREF_MASTER=""
+OUT="cw: state=on cards=3 wrote=1 wall=900ms cpu=500ms peak=40000kB"
 OUT="cw: state=paused cards=0 wrote=0 reason=the saved-card table changed wall=500ms"
 cw_due sleep; : > "$RUNSF"; CW_NEXT=0
 cw_tick

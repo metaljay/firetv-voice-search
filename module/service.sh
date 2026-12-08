@@ -19,9 +19,9 @@
 #    - switches the app's TiviMate helper (an accessibility helper limited to TiviMate) on
 #      while TiviMate is the chosen app, and off again otherwise;
 #    - Continue Watching: when the app asks (a file called "cw_request": the screen went off, a
-#      card was removed, a setting changed), or a covered app's history changed (once a minute, in
-#      mode b), or 30 minutes have passed, runs the root helper cw.dex once and logs one line. It
-#      only runs while the home screen is not showing (see cw_home_showing).
+#      card was removed, a setting changed), a covered app's history changed (once a minute, in
+#      mode b), the screen came on, or 30 minutes have passed, runs the root helper cw.dex once and
+#      logs one line. It only runs while the home screen is not showing (see cw_home_showing).
 #
 # The app (no root) checks GitHub, downloads and proves the zip is genuine. This
 # script (root) does the rest. They talk through two files in the app's own
@@ -437,6 +437,7 @@ CW_DUE=0           # 1: the home screen's row should be brought up to date
 CW_REASON=""       # why: sleep, remove, switch, minute, refresh, boot
 CW_NEXT=0          # the next tick at which to look again (only used while waiting for the home screen to go away)
 CW_TRIES=0         # runs in a row that found the row missing or failed
+CW_AWAKE=1         # was the screen on at the last look? (a change from off to on is a wake)
 CW_STAMPS=""       # modification dates of the covered apps' history files at the last look
 
 # Marks the row as due. The reason decides how soon to look at the home screen again.
@@ -444,6 +445,19 @@ cw_due() {
     CW_DUE=1
     CW_REASON=$1
     CW_NEXT=0
+    CW_TRIES=0
+}
+
+# Every 5 seconds: has the screen just come on? Amazon may have replaced the saved row while the
+# stick slept, so a wake counts as a reason to look again (the run itself waits for the home screen
+# to go to the background, because a write made while it is showing only appears after it is left).
+cw_wake_check() {
+    [ "$(pref cw_master)" = 0 ] && return 0
+    _cw_w=$(dumpsys power 2>/dev/null | grep -m1 'mWakefulness=')
+    case "$_cw_w" in
+        *Awake*) [ "$CW_AWAKE" = 0 ] && cw_due wake; CW_AWAKE=1 ;;
+        *Asleep*|*Dozing*) CW_AWAKE=0 ;;
+    esac
 }
 
 # Reads the request the app left ("cw_request": the reason word, first line) and clears it.
@@ -510,9 +524,18 @@ cw_maybe_run() {
     say "$_cw_out [$CW_REASON]"
     case "$_cw_out" in
         *"state=waiting"*|*"state=error"*)
-            # the row was missing (Amazon is downloading it again) or something failed: try again shortly, a few times
+            # The row was missing (Amazon is downloading it again, which can take a long while after it
+            # dropped the row in the night) or something failed. Try again: every 30 seconds four times,
+            # then every minute while it is only missing ("waiting"), up to 25 tries in all. A failure
+            # ("error") stops after 4. The next sleep, wake or 30-minute check starts the count afresh.
             CW_TRIES=$((CW_TRIES + 1))
-            if [ "$CW_TRIES" -lt 4 ]; then CW_NEXT=$((CW_TICK + 30)); else CW_DUE=0; CW_TRIES=0; fi
+            _cw_max=4
+            case "$_cw_out" in *"state=waiting"*) _cw_max=25 ;; esac
+            if [ "$CW_TRIES" -lt "$_cw_max" ]; then
+                if [ "$CW_TRIES" -lt 4 ]; then CW_NEXT=$((CW_TICK + 30)); else CW_NEXT=$((CW_TICK + 60)); fi
+            else
+                CW_DUE=0; CW_TRIES=0
+            fi
             ;;
         *)
             CW_DUE=0
@@ -525,6 +548,7 @@ cw_maybe_run() {
 cw_tick() {
     CW_TICK=$((CW_TICK + 1))
     [ -f "$UPD/cw_request" ] && cw_take_request
+    [ $((CW_TICK % 5)) -eq 0 ] && cw_wake_check
     [ $((CW_TICK % 60)) -eq 0 ] && cw_minute_check
     [ $((CW_TICK % 1800)) -eq 0 ] && cw_due refresh
     cw_maybe_run
