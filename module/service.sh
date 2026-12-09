@@ -710,7 +710,11 @@ until pm path "$PKG" >/dev/null 2>&1; do
     sleep 3
 done
 
-rm -f "$UPD/screen" "$PREFS_MARK" "$CW_HIST_MARK"   # the app writes the screen state afresh when it starts
+rm -f "$PREFS_MARK" "$CW_HIST_MARK"
+# An old screen file may be stale (from before a restart): remove it so the app, starting now, writes
+# a fresh one. If the app is already running (this script was restarted by hand) it has written its
+# file and keeps it.
+pidof "$PKG" >/dev/null 2>&1 || rm -f "$UPD/screen"
 pm grant "$PKG" android.permission.RECORD_AUDIO
 appops set "$PKG" SYSTEM_ALERT_WINDOW allow
 install_tile
