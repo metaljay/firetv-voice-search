@@ -18,10 +18,13 @@
 #      button to real Alexa for 15 seconds, then takes it back;
 #    - switches the app's TiviMate helper (an accessibility helper limited to TiviMate) on
 #      while TiviMate is the chosen app, and off again otherwise;
-#    - Continue Watching: when the app asks (a file called "cw_request": the screen went off, a
-#      card was removed, a setting changed), a covered app's history changed (once a minute, in
-#      mode b), the screen came on, or 30 minutes have passed, runs the root helper cw.dex once and
-#      logs one line. It only runs while the home screen is not showing (see cw_home_showing).
+#    - Continue Watching: runs the root helper cw.dex once, and logs one line, when something can have
+#      changed: the app asked (a file called "cw_request": the screen went off or on, a card was removed,
+#      a setting changed), a covered app's history changed (every 15 seconds, mode b), Amazon's saved row
+#      changed, or a picture is due to be retried. It only runs while the home screen is not showing
+#      (see cw_home_showing). The app also writes the screen state to a file called "screen", so this
+#      script never has to ask the system whether the screen is on; and the settings are read again
+#      only when their file changes (prefs_refresh).
 #
 # The app (no root) checks GitHub, downloads and proves the zip is genuine. This
 # script (root) does the rest. They talk through two files in the app's own
@@ -340,8 +343,53 @@ PREFS=/data/data/$PKG/shared_prefs/voice_search.xml
 LAST_WANT=""
 HELPER_LOCKED=0   # set when a version change is staged: the helper stays off until the restart
 
-# pref KEY: a text setting the app saved (empty if not set).
-pref() { sed -n "s/.*<string name=\"$1\">\(.*\)<\/string>.*/\1/p" "$PREFS" 2>/dev/null | head -n 1; }
+# The settings this script follows are remembered here, not read again every second: "active_target"
+# (the app the voice button really searches in), "cw_master" and "cw_mode" (Continue Watching).
+# prefs_refresh, called once a second, reads the settings file again only when it is newer than a
+# marker file. The shell's own "-nt" does that comparison, so an idle second starts no program.
+PREFS_MARK=/data/local/tmp/vs_prefs.mark
+PV_ACTIVE=""; PV_MASTER=""; PV_MODE=""
+PV_AGAIN=0   # 1: read once more next second (file dates are whole seconds, so a save in the same second as a read could be missed)
+
+# pref KEY: a text setting the app saved (empty if not set), as last read by prefs_refresh.
+pref() {
+    case "$1" in
+        active_target) echo "$PV_ACTIVE" ;;
+        cw_master) echo "$PV_MASTER" ;;
+        cw_mode) echo "$PV_MODE" ;;
+    esac
+}
+
+# Reads the three settings from the file, with one sed.
+prefs_read() {
+    _pv=$(sed -n \
+        -e 's/.*<string name="active_target">\(.*\)<\/string>.*/active=\1/p' \
+        -e 's/.*<string name="cw_master">\(.*\)<\/string>.*/master=\1/p' \
+        -e 's/.*<string name="cw_mode">\(.*\)<\/string>.*/mode=\1/p' "$PREFS" 2>/dev/null)
+    PV_ACTIVE=""; PV_MASTER=""; PV_MODE=""
+    while IFS= read -r _pv_l; do
+        case "$_pv_l" in
+            active=*) PV_ACTIVE=${_pv_l#active=} ;;
+            master=*) PV_MASTER=${_pv_l#master=} ;;
+            mode=*) PV_MODE=${_pv_l#mode=} ;;
+        esac
+    done <<EOF
+$_pv
+EOF
+}
+
+# Once a second: picks up a changed settings file, and only then. The marker is touched before the
+# file is read, so a save made while it is being read still counts as newer next time.
+prefs_refresh() {
+    if [ "$PREFS" -nt "$PREFS_MARK" ]; then
+        touch "$PREFS_MARK"
+        prefs_read
+        PV_AGAIN=1
+    elif [ "$PV_AGAIN" = 1 ]; then
+        PV_AGAIN=0
+        prefs_read
+    fi
+}
 
 # Makes Android's list match what the app is using: our helper is on only while TiviMate is
 # the app the voice button searches in. Works only when that has changed since the last look
@@ -436,8 +484,8 @@ CW_TICK=0          # seconds since the loop began (counted in calls, so a clock 
 CW_DUE=0           # 1: the home screen's row should be brought up to date
 CW_REASON=""       # why: sleep, remove, switch, minute, refresh, boot
 CW_NEXT=0          # the next tick at which to look again (only used while waiting for the home screen to go away)
+CW_HELD=0          # the tick at which a due run was first held back by the home screen (0: not held)
 CW_TRIES=0         # runs in a row that found the row missing or failed
-CW_AWAKE=1         # was the screen on at the last look? (a change from off to on is a wake)
 CW_STAMPS=""       # modification dates of the covered apps' history files at the last look
 
 # Marks the row as due. The reason decides how soon to look at the home screen again.
@@ -446,18 +494,7 @@ cw_due() {
     CW_REASON=$1
     CW_NEXT=0
     CW_TRIES=0
-}
-
-# Every 5 seconds: has the screen just come on? Amazon may have replaced the saved row while the
-# stick slept, so a wake counts as a reason to look again (the run itself waits for the home screen
-# to go to the background, because a write made while it is showing only appears after it is left).
-cw_wake_check() {
-    [ "$(pref cw_master)" = 0 ] && return 0
-    _cw_w=$(dumpsys power 2>/dev/null | grep -m1 'mWakefulness=')
-    case "$_cw_w" in
-        *Awake*) [ "$CW_AWAKE" = 0 ] && cw_due wake; CW_AWAKE=1 ;;
-        *Asleep*|*Dozing*) CW_AWAKE=0 ;;
-    esac
+    CW_HELD=0
 }
 
 # Reads the request the app left ("cw_request": the reason word, first line) and clears it.
@@ -465,6 +502,9 @@ cw_take_request() {
     _cw_r=$(head -n 1 "$UPD/cw_request" 2>/dev/null | tr -d '\r' | tr -cd 'a-z')
     rm -f "$UPD/cw_request"
     cw_due "${_cw_r:-switch}"
+    # The screen just came on: Amazon may have replaced the saved row while the stick slept. Give the
+    # stick 45 seconds to settle before looking (it is busy closing apps and starting others then).
+    [ "$_cw_r" = wake ] && CW_NEXT=$((CW_TICK + 45))
 }
 
 # The dates of the history files of the covered apps, one line (empty if none exist).
@@ -489,8 +529,18 @@ cw_minute_check() {
 # counts as the background: the home screen app is still the "resumed" one then, so the power state
 # is looked at first.
 cw_home_showing() {
-    _cw_w=$(dumpsys power 2>/dev/null | grep -m1 'mWakefulness=')
-    case "$_cw_w" in *Awake*) ;; *) return 1 ;; esac
+    # The app writes "on" or "off" to a file whenever the screen changes. Only when that file is
+    # missing (the app is not up yet) is the system asked.
+    _cw_s=""
+    [ -f "$UPD/screen" ] && read -r _cw_s < "$UPD/screen"
+    case "$_cw_s" in
+        off) return 1 ;;
+        on) ;;
+        *)
+            _cw_w=$(dumpsys power 2>/dev/null | grep -m1 'mWakefulness=')
+            case "$_cw_w" in *Awake*) ;; *) return 1 ;; esac
+            ;;
+    esac
     _cw_top=$(dumpsys activity activities 2>/dev/null | grep -m1 'ResumedActivity')
     case "$_cw_top" in *com.amazon.tv.launcher*) return 0 ;; esac
     return 1
@@ -514,10 +564,15 @@ cw_maybe_run() {
     [ "$CW_TICK" -ge "$CW_NEXT" ] || return 0
     [ -f "$CW_DEX" ] || { CW_DUE=0; return 0; }
     if cw_home_showing; then
-        # hold it until the home screen next goes to the background
-        case "$CW_REASON" in sleep|remove) CW_NEXT=$((CW_TICK + 2)) ;; *) CW_NEXT=$((CW_TICK + 10)) ;; esac
+        # hold it until the home screen next goes to the background: look again every 10 seconds (2 for
+        # a sleep or a removal, which come as the screen goes off), every 30 after two minutes of waiting
+        [ "$CW_HELD" -gt 0 ] || CW_HELD=$CW_TICK
+        case "$CW_REASON" in sleep|remove) _cw_gap=2 ;; *) _cw_gap=10 ;; esac
+        [ $((CW_TICK - CW_HELD)) -ge 120 ] && _cw_gap=30
+        CW_NEXT=$((CW_TICK + _cw_gap))
         return 0
     fi
+    CW_HELD=0
     cw_own
     _cw_out=$(CLASSPATH="$CW_DEX" app_process /system/bin com.metaljay.cw.Main run 2>&1 | tail -n 1)
     cw_own
@@ -548,7 +603,6 @@ cw_maybe_run() {
 cw_tick() {
     CW_TICK=$((CW_TICK + 1))
     [ -f "$UPD/cw_request" ] && cw_take_request
-    [ $((CW_TICK % 5)) -eq 0 ] && cw_wake_check
     [ $((CW_TICK % 60)) -eq 0 ] && cw_minute_check
     [ $((CW_TICK % 1800)) -eq 0 ] && cw_due refresh
     cw_maybe_run
@@ -574,6 +628,7 @@ until pm path "$PKG" >/dev/null 2>&1; do
     sleep 3
 done
 
+rm -f "$UPD/screen" "$PREFS_MARK"   # the app writes the screen state afresh when it starts
 pm grant "$PKG" android.permission.RECORD_AUDIO
 appops set "$PKG" SYSTEM_ALERT_WINDOW allow
 install_tile
@@ -586,6 +641,7 @@ alive_run=0   # checks in a row that the app was running
 dead=0        # checks that found it not running (trial only)
 ticks=0       # checks since the trial began
 while true; do
+    prefs_refresh
     handle_request
     write_status
     sync_helper
@@ -621,6 +677,7 @@ while true; do
     while [ "$wait_tick" -lt 10 ]; do
         sleep 1
         check_alexa
+        prefs_refresh
         sync_helper
         cw_tick
         wait_tick=$((wait_tick + 1))

@@ -128,9 +128,9 @@ public class VoiceService extends Service {
     private final BroadcastReceiver screenReceiver = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
-            if (intent != null && Intent.ACTION_SCREEN_OFF.equals(intent.getAction()) && ContinueWatching.masterOn(context)) {
-                ContinueWatching.requestUpdate(context, "sleep");
-            }
+            if (intent == null) return;
+            if (Intent.ACTION_SCREEN_OFF.equals(intent.getAction())) ContinueWatching.screenChanged(context, false);
+            else if (Intent.ACTION_SCREEN_ON.equals(intent.getAction())) ContinueWatching.screenChanged(context, true);
         }
     };
 
@@ -159,7 +159,12 @@ public class VoiceService extends Service {
         bar = new ListeningBar(this);
         startInForeground();
         registerReceiver(keyReceiver, new IntentFilter(ACTION_KEY_INFO));
-        registerReceiver(screenReceiver, new IntentFilter(Intent.ACTION_SCREEN_OFF));
+        IntentFilter screen = new IntentFilter(Intent.ACTION_SCREEN_OFF);
+        screen.addAction(Intent.ACTION_SCREEN_ON);
+        registerReceiver(screenReceiver, screen);
+        // the script learns the screen state from this file, so write it now (it may be on or off)
+        android.os.PowerManager power = (android.os.PowerManager) getSystemService(POWER_SERVICE);
+        if (power != null) ContinueWatching.writeScreen(this, power.isInteractive());
         IntentFilter packages = new IntentFilter();
         packages.addAction(Intent.ACTION_PACKAGE_ADDED);
         packages.addAction(Intent.ACTION_PACKAGE_REMOVED);

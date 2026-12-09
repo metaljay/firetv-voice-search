@@ -5,6 +5,8 @@
 # available, so the work is done in the background once the boot has finished.
 # (It does not run when the add-on is only switched off with the "disable" file.)
 
+rm -f /data/local/tmp/vs_prefs.mark /data/local/tmp/vs_history.mark   # empty marker files the script keeps (harmless if absent)
+
 . "${0%/*}/a11y_list.sh"   # read now: the module folder is gone by the time the background part runs
 
 (

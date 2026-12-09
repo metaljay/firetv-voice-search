@@ -23,6 +23,10 @@ public class CwAppTest {
         return out.toString("UTF-8");
     }
 
+    static String slurp(java.io.File f) throws Exception {
+        return f.isFile() ? new String(java.nio.file.Files.readAllBytes(f.toPath()), "UTF-8") : null;
+    }
+
     public static void main(String[] args) throws Exception {
         // a series episode with a stream: the player link
         String stream = "{\"url\":\"https://debrid.example.invalid/dl/x/file.mkv\",\"name\":\"Test\"}";
@@ -70,6 +74,23 @@ public class CwAppTest {
         CwKit.eq("status: no time", 0L, CwStatus.time("state=on\n"));
         CwKit.eq("status: garbled time", 0L, CwStatus.time("time=abc\n"));
         CwKit.check("paused() agrees", CwStatus.paused("state=paused\n") && !CwStatus.paused("state=on\n") && !CwStatus.paused(null));
+
+        // the screen file and the wake / sleep request the add-on's script reads
+        java.io.File dir = java.nio.file.Files.createTempDirectory("cwscreen").toFile();
+        java.io.File screen = new java.io.File(dir, "screen"), req = new java.io.File(dir, "cw_request");
+        CwStatus.screenChanged(dir, false, true);
+        CwKit.eq("screen off: the screen file says off", "off\n", slurp(screen));
+        CwKit.eq("screen off: a sleep request", "sleep\n", slurp(req));
+        req.delete();
+        CwStatus.screenChanged(dir, true, true);
+        CwKit.eq("screen on: the screen file says on", "on\n", slurp(screen));
+        CwKit.eq("screen on: a wake request", "wake\n", slurp(req));
+        req.delete();
+        CwStatus.screenChanged(dir, false, false);
+        CwKit.eq("master switch off: the screen file is still kept", "off\n", slurp(screen));
+        CwKit.check("master switch off: no request", !req.exists());
+        CwKit.check("no leftover temporary files", !new java.io.File(dir, "screen.tmp").exists() && !new java.io.File(dir, "cw_request.tmp").exists());
+        CwKit.check("a folder that isn't there: false, no crash", !CwStatus.bridge(new java.io.File(dir, "nope"), "screen", "on"));
 
         CwKit.done("card target and status");
     }

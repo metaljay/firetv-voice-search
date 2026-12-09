@@ -6,7 +6,6 @@ import android.content.SharedPreferences;
 import com.metaljay.cw.Json;
 
 import java.io.File;
-import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -69,16 +68,20 @@ final class ContinueWatching {
      * isn't showing. A file in the shared folder, written the way the Alexa hand-off is.
      */
     static boolean requestUpdate(Context c, String reason) {
-        try {
-            File d = Updater.dir(c);
-            File tmp = new File(d, "cw_request.tmp");
-            try (FileOutputStream out = new FileOutputStream(tmp)) {
-                out.write((reason + "\n").getBytes(StandardCharsets.UTF_8));
-            }
-            return tmp.renameTo(new File(d, "cw_request"));
-        } catch (IOException | RuntimeException e) {
-            return false;
-        }
+        return CwStatus.bridge(Updater.dir(c), "cw_request", reason);
+    }
+
+    /**
+     * Tells the script whether the screen is on, so it never has to ask the system. Written when the
+     * app starts (the script deletes the old file at boot) and on every change.
+     */
+    static boolean writeScreen(Context c, boolean on) {
+        return CwStatus.bridge(Updater.dir(c), "screen", on ? "on" : "off");
+    }
+
+    /** The screen went off or on: see {@link CwStatus#screenChanged}. */
+    static void screenChanged(Context c, boolean on) {
+        CwStatus.screenChanged(Updater.dir(c), on, masterOn(c));
     }
 
     /** The helper's last status text, or null if it hasn't run. */
