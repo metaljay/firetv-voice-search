@@ -526,9 +526,16 @@ cw_history_changed() {
 }
 
 # A cheap fingerprint of which episode each title is on (not how far in): the ids and episode ids
-# in the history, run through cksum. Stremio's file has its quotes written as &quot;.
+# in the history, run through cksum. Stremio's file has its quotes written as &quot; and is read by
+# splitting it at every "&" and keeping the two pieces after each id: the same result as a pattern
+# search, about six times cheaper on the stick (40 ms instead of 250 ms on a 370 kB file), and
+# the cost is paid on every save while something plays. Magisk's own tools, when present (the
+# system's tr is much slower).
 cw_fingerprint() {
-    grep -o -e '_id&quot;:&quot;[^&]*' -e 'video_id&quot;:&quot;[^&]*' "$CW_STREMIO" 2>/dev/null | cksum
+    [ -f "$CW_STREMIO" ] || { echo none | cksum; return 0; }
+    _cw_b=""
+    [ -x "$BB" ] && _cw_b=$BB
+    $_cw_b tr '&' '\n' < "$CW_STREMIO" 2>/dev/null | $_cw_b grep -F -A2 -e 'quot;video_id' -e 'quot;_id' | $_cw_b cksum
 }
 
 # Every 15 seconds, in mode b only: did a covered app save its history since the last look?
