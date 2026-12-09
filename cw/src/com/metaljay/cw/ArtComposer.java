@@ -33,41 +33,50 @@ final class ArtComposer implements Art.Maker {
     static final int W = 960, H = 540;
 
     @Override
-    public String make(WatchItem it) {
+    public Art.Made make(WatchItem it, boolean retry) {
         if (it.title == null) return null;
-        String name = Art.fileName(it);
-        File out = new File(DIR_WRITE, name);
-        if (out.isFile() && out.length() > 0) return DIR_READ + "/" + name;
+        String name = Art.fileName(it), tmpName = Art.provisionalName(it);
+        File out = new File(DIR_WRITE, name), provisionalFile = new File(DIR_WRITE, tmpName);
+        if (out.isFile() && out.length() > 0) return new Art.Made(DIR_READ + "/" + name, false, false);
+        boolean haveProvisional = provisionalFile.isFile() && provisionalFile.length() > 0;
+        if (haveProvisional && !retry) return new Art.Made(DIR_READ + "/" + tmpName, true, false);
 
-        Bitmap backdrop = fetch(it.backdropUrl);
-        Bitmap logo = backdrop != null ? fetch(it.logoUrl) : null;
-        Bitmap poster = backdrop == null ? fetch(it.posterUrl) : null;
-        String plan = Art.plan(logo != null, backdrop != null, poster != null);
+        Fetched backdrop = fetch(it.backdropUrl);
+        Fetched logo = backdrop.bitmap != null ? fetch(it.logoUrl) : null;
+        // the poster is only the fallback for a background that isn't there (or didn't come)
+        Fetched poster = backdrop.bitmap == null ? fetch(it.posterUrl) : null;
+        String plan = Art.plan(logo != null && logo.bitmap != null, backdrop.bitmap != null, poster != null && poster.bitmap != null);
         if (Art.NONE.equals(plan)) return null;
+        boolean provisional = Art.provisional(backdrop.status, logo == null ? null : logo.status);
+        // a retry that did no better must not replace a better provisional picture (text over the
+        // background art beats a poster on a blur)
+        if (provisional && haveProvisional && Art.POSTER.equals(plan)) return new Art.Made(DIR_READ + "/" + tmpName, true, true);
 
         Bitmap card = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888);
         Canvas c = new Canvas(card);
-        if (Art.POSTER.equals(plan)) drawPoster(c, poster);
-        else drawBackdrop(c, backdrop, logo, it.title);
+        if (Art.POSTER.equals(plan)) drawPoster(c, poster.bitmap);
+        else drawBackdrop(c, backdrop.bitmap, logo == null ? null : logo.bitmap, it.title);
         String label = Art.label(it);
         if (label != null) drawLabel(c, label);
 
-        File dir = out.getParentFile();
+        String target = provisional ? tmpName : name;
+        File dest = provisional ? provisionalFile : out;
+        File dir = dest.getParentFile();
         if (!dir.isDirectory() && !dir.mkdirs()) return null;
-        File tmp = new File(dir, name + ".tmp");
+        File tmp = new File(dir, target + ".tmp");
         try (FileOutputStream fo = new FileOutputStream(tmp)) {
             if (!card.compress(Bitmap.CompressFormat.JPEG, 82, fo)) return null;
         } catch (java.io.IOException e) {
             tmp.delete();
             return null;
         }
-        if (!tmp.renameTo(out)) {
+        if (!tmp.renameTo(dest)) {
             tmp.delete();
             return null;
         }
         share(dir);
-        share(out);
-        return DIR_READ + "/" + name;
+        share(dest);
+        return new Art.Made(DIR_READ + "/" + target, provisional, true);
     }
 
     @Override
@@ -147,33 +156,47 @@ final class ArtComposer implements Art.Maker {
         c.drawText(label, 42, 24 + 39, p);
     }
 
-    /** Downloads a picture (https only, short time-outs, size-limited); null if it can't. */
-    static Bitmap fetch(String url) {
-        if (url == null || !url.startsWith("https://")) return null;
+    /** What a download gave: the picture, or why not (Art.MISSING: it isn't there; Art.FAILED: try again later). */
+    static final class Fetched {
+        final Bitmap bitmap;
+        final String status;
+        Fetched(Bitmap bitmap, String status) { this.bitmap = bitmap; this.status = status; }
+    }
+
+    /**
+     * Downloads a picture (https only, size-limited, decoded near the card's own width). 404 and 410
+     * mean it isn't there (final); a time-out, any other answer or a damaged file means "failed".
+     * No address at all counts as missing.
+     */
+    static Fetched fetch(String url) {
+        if (url == null || !url.startsWith("https://")) return new Fetched(null, Art.MISSING);
         HttpURLConnection conn = null;
         try {
             conn = (HttpURLConnection) new URL(url).openConnection();
-            conn.setConnectTimeout(3000);
-            conn.setReadTimeout(4000);
-            if (conn.getResponseCode() != 200) return null;
+            conn.setConnectTimeout(5000);
+            conn.setReadTimeout(8000);
+            int code = conn.getResponseCode();
+            if (code == 404 || code == 410) return new Fetched(null, Art.MISSING);
+            if (code != 200) return new Fetched(null, Art.FAILED);
             ByteArrayOutputStream bo = new ByteArrayOutputStream();
             try (InputStream in = conn.getInputStream()) {
                 byte[] buf = new byte[16384];
                 int n;
                 while ((n = in.read(buf)) > 0) {
                     bo.write(buf, 0, n);
-                    if (bo.size() > 4 * 1024 * 1024) return null;
+                    if (bo.size() > 4 * 1024 * 1024) return new Fetched(null, Art.FAILED);
                 }
             }
             byte[] data = bo.toByteArray();
             BitmapFactory.Options o = new BitmapFactory.Options();
             o.inJustDecodeBounds = true;
             BitmapFactory.decodeByteArray(data, 0, data.length, o);
-            o.inSampleSize = Math.max(1, o.outWidth / 1400);
+            o.inSampleSize = Math.max(1, o.outWidth / W);
             o.inJustDecodeBounds = false;
-            return BitmapFactory.decodeByteArray(data, 0, data.length, o);
+            Bitmap b = BitmapFactory.decodeByteArray(data, 0, data.length, o);
+            return new Fetched(b, b == null ? Art.FAILED : Art.OK);
         } catch (Exception e) {
-            return null;
+            return new Fetched(null, Art.FAILED);
         } finally {
             if (conn != null) conn.disconnect();
         }

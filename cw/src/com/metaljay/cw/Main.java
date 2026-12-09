@@ -42,6 +42,7 @@ public final class Main {
         String cmd = args.length > 0 ? args[0] : "run";
         String dbPath = opt(args, "db", HOME_DB);
         int code = 0;
+        long artSeconds = 0;
         String line;
         if (!"run".equals(cmd)) {
             System.out.println("cw: unknown command");
@@ -74,6 +75,7 @@ public final class Main {
             Runner.Outcome o = Runner.run(e);
             ((Cinemeta) e.meta).save();
             line = o.line();
+            artSeconds = o.artSeconds;
             if ("error".equals(o.state)) code = 1;
         } catch (Throwable t) {
             line = "state=error reason=" + t.getClass().getSimpleName();
@@ -85,7 +87,8 @@ public final class Main {
         }
         fixOwners(dbPath);
         System.out.println("cw: " + line + " wall=" + (System.currentTimeMillis() - t0) + "ms cpu=" + android.os.Process.getElapsedCpuTime()
-                + "ms peak=" + peakKb() + "kB pss=" + pssKb() + "kB");
+                + "ms peak=" + peakKb() + "kB pss=" + pssKb() + "kB"
+                + (artSeconds > 0 ? " art=" + artSeconds : ""));
         System.exit(code);
     }
 

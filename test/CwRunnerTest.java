@@ -1,3 +1,4 @@
+import com.metaljay.cw.Art;
 import com.metaljay.cw.Engine;
 import com.metaljay.cw.Json;
 import com.metaljay.cw.NextEpisode;
@@ -50,6 +51,29 @@ public class CwRunnerTest {
         e.signal = new CwRowTest.FakeSignal();
         e.ids = CwRowTest.IDS;
         return e;
+    }
+
+    /** A picture maker that never downloads: it says what a download would have given, and notes what it was asked. */
+    static final class FakeArt implements Art.Maker {
+        boolean provisional = true;
+        final List<Boolean> asked = new ArrayList<Boolean>();   // the "retry allowed" flag of each make() call
+        final java.util.Set<String> existing = new java.util.HashSet<String>();   // files "on disk"
+        public Art.Made make(WatchItem it, boolean retry) {
+            asked.add(Boolean.valueOf(retry));
+            String fin = Art.fileName(it), tmp = Art.provisionalName(it);
+            String dir = "/storage/emulated/0/Documents/vs_cw/";
+            if (existing.contains(fin)) return new Art.Made(dir + fin, false, false);
+            if (existing.contains(tmp) && !retry) return new Art.Made(dir + tmp, true, false);
+            if (provisional) { existing.add(tmp); return new Art.Made(dir + tmp, true, true); }
+            existing.add(fin);
+            return new Art.Made(dir + fin, false, true);
+        }
+        public void tidy(List<WatchItem> picks) {
+            java.util.Set<String> keep = new java.util.HashSet<String>();
+            for (WatchItem w : picks) if (w.art != null) keep.add(w.art.substring(w.art.lastIndexOf('/') + 1));
+            existing.retainAll(keep);
+        }
+        int tries() { int n = 0; for (Boolean b : asked) if (b.booleanValue()) n++; return n; }
     }
 
     @SuppressWarnings("unchecked")
@@ -143,7 +167,75 @@ public class CwRunnerTest {
         Runner.Outcome o8 = Runner.run(env(d8, null, false, st8));
         CwKit.check("a second run with nothing new writes nothing", !o8.wrote && st8.log.isEmpty() && o8.cards == 3);
 
+        // --- pictures: provisional until a failed download works, then the card gets a new reference
+        File d9 = tmp();
+        CwRowTest.FakeStore st9 = new CwRowTest.FakeStore();
+        FakeArt art = new FakeArt();
+        Runner.Env e9 = env(d9, null, false, st9);
+        e9.art = art;
+        Runner.Outcome o9 = Runner.run(e9);
+        CwKit.eq("pictures: a first run with failed downloads: three cards", 3, o9.cards);
+        CwKit.eq("pictures: the retry is due in 2 minutes", 120L, o9.artSeconds);
+        String saved9 = savedText(st9);
+        CwKit.check("pictures: the cards carry the provisional pictures", saved9.contains("_tmp.jpg"));
+        CwKit.check("pictures: art.json remembers them", read(new File(e9.cwDir, "art.json")).contains("\"n\":1"));
+        // a run soon after: no retry yet, nothing rewritten
+        st9.log.clear();
+        e9 = env(d9, null, false, st9); e9.art = art; e9.now = NOW + 60000;
+        art.asked.clear();
+        Runner.Outcome o9b = Runner.run(e9);
+        CwKit.check("pictures: before the wait is over, no retry is allowed", art.tries() == 0 && art.asked.size() == 3);
+        CwKit.eq("pictures: ... 60 s to go", 60L, o9b.artSeconds);
+        CwKit.check("pictures: ... and the row is left alone", !o9b.wrote && st9.log.isEmpty());
+        // the wait is over but the download fails again: 10 minutes next
+        e9 = env(d9, null, false, st9); e9.art = art; e9.now = NOW + 130000;
+        art.asked.clear();
+        Runner.Outcome o9c = Runner.run(e9);
+        CwKit.check("pictures: after 2 minutes a retry is allowed", art.tries() == 3);
+        CwKit.eq("pictures: failed again: the wait is now 10 minutes", 600L, o9c.artSeconds);
+        CwKit.check("pictures: the same provisional file, so the row is left alone", !o9c.wrote);
+        // the download works at last
+        art.provisional = false;
+        st9.log.clear();
+        e9 = env(d9, null, false, st9); e9.art = art; e9.now = NOW + 130000 + 601000;
+        Runner.Outcome o9d = Runner.run(e9);
+        CwKit.eq("pictures: final pictures: nothing waiting", 0L, o9d.artSeconds);
+        CwKit.check("pictures: the card's reference changed, so the row was rewritten", o9d.wrote && !st9.log.isEmpty());
+        String saved9d = savedText(st9);
+        CwKit.check("pictures: the cards now carry the final pictures", !saved9d.contains("_tmp.jpg") && saved9d.contains("vs_cw/vs_"));
+        CwKit.check("pictures: the provisional files are gone", art.existing.toString().indexOf("_tmp") < 0);
+        CwKit.check("pictures: art.json forgets them", !new File(e9.cwDir, "art.json").exists() || !read(new File(e9.cwDir, "art.json")).contains("\"n\""));
+        // and the next run changes nothing
+        st9.log.clear();
+        e9 = env(d9, null, false, st9); e9.art = art; e9.now = NOW + 2000000;
+        CwKit.check("pictures: a later run with final pictures writes nothing", !Runner.run(e9).wrote && st9.log.isEmpty());
+        // a damaged art.json: every provisional picture is tried at the next run
+        File d10 = tmp();
+        CwRowTest.FakeStore st10 = new CwRowTest.FakeStore();
+        FakeArt art10 = new FakeArt();
+        Runner.Env e10 = env(d10, null, false, st10); e10.art = art10;
+        Runner.run(e10);
+        write(new File(e10.cwDir, "art.json"), "{{{ damaged");
+        e10 = env(d10, null, false, st10); e10.art = art10; e10.now = NOW + 1000;
+        art10.asked.clear();
+        Runner.Outcome o10 = Runner.run(e10);
+        CwKit.check("pictures: a damaged art.json starts again: retries allowed at once", art10.tries() == 3);
+        CwKit.eq("pictures: ... and the wait is 2 minutes again", 120L, o10.artSeconds);
+        CwKit.check("pictures: ... and art.json is whole again", read(new File(e10.cwDir, "art.json")).contains("\"n\":1") && !read(new File(e10.cwDir, "art.json")).contains("damaged"));
+        // final pictures from the start: art.json is never made
+        File d11 = tmp();
+        FakeArt art11 = new FakeArt(); art11.provisional = false;
+        Runner.Env e11 = env(d11, null, false, new CwRowTest.FakeStore()); e11.art = art11;
+        Runner.Outcome o11 = Runner.run(e11);
+        CwKit.check("pictures: all final from the start: nothing to wait for, no art.json", o11.artSeconds == 0 && !new File(e11.cwDir, "art.json").exists());
+
         CwKit.done("Continue Watching run");
+    }
+
+    static String savedText(CwRowTest.FakeStore st) {
+        StringBuilder sb = new StringBuilder();
+        for (Store.Record r : st.ours.values()) sb.append(new String(r.data, StandardCharsets.ISO_8859_1));
+        return sb.toString();
     }
 
     static File writeTmp(String s) throws IOException {

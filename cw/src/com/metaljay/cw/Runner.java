@@ -39,6 +39,8 @@ public final class Runner {
         public String reason = "";
         public int cards;
         public boolean wrote;
+        /** Seconds until a card's provisional picture is to be tried again; 0 if none is waiting. */
+        public long artSeconds;
         public String line() {
             return "state=" + state + " cards=" + cards + " wrote=" + (wrote ? 1 : 0) + (reason.isEmpty() ? "" : " reason=" + reason);
         }
@@ -63,9 +65,21 @@ public final class Runner {
         List<WatchItem> picks = master ? CardPicker.pick(items, removed, e.now) : new ArrayList<WatchItem>();
 
         if (e.art != null) {
+            File artFile = new File(e.cwDir, "art.json");
+            String artText = readText(artFile);
+            Art.Retries retries = Art.Retries.parse(artText);
+            java.util.Set<String> provisional = new java.util.HashSet<String>();
             for (WatchItem w : picks) {
+                String key = Art.key(w);
                 try {
-                    w.art = e.art.make(w);
+                    Art.Made m = e.art.make(w, retries.due(key, e.now));
+                    w.art = m == null ? null : m.path;
+                    if (m != null && m.provisional) {
+                        provisional.add(key);
+                        if (m.tried) retries.failed(key, e.now);
+                    } else if (m != null) {
+                        retries.done(key);
+                    }
                 } catch (RuntimeException ex) {
                     w.art = null;   // the card keeps its web address
                 }
@@ -74,6 +88,16 @@ public final class Runner {
                 e.art.tidy(picks);
             } catch (RuntimeException ignored) {
                 // old pictures stay a little longer
+            }
+            retries.keepOnly(provisional);
+            out.artSeconds = retries.nextSeconds(provisional, e.now);
+            String now = retries.toJson();
+            if (!now.equals(artText) && !(artText == null && "{}".equals(now))) {
+                try {
+                    writeAtomic(artFile, now);
+                } catch (IOException ignored) {
+                    // the retries then start again at the next run
+                }
             }
         }
 
