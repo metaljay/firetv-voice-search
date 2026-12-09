@@ -492,7 +492,11 @@ CW_WATCH=0         # 1: the retries for a missing row have run out; look at Amaz
 CW_ART_AT=0        # the tick at which a picture waiting for a retry is due (0: none)
 CW_HELD=0          # the tick at which a due run was first held back by the home screen (0: not held)
 CW_TRIES=0         # runs in a row that found the row missing or failed
-CW_STAMPS=""       # modification dates of the covered apps' history files at the last look
+CW_HIST_MARK=/data/local/tmp/vs_history.mark   # empty; its date is "the last look at the history files"
+CW_FP=""           # fingerprint of the history at the last look (which episode each title is on)
+CW_FP_NEW=""       # a different fingerprint seen, waiting for its turn (title runs come at most once a minute)
+CW_POS_MOVED=0     # 1: only a position moved since the last run
+CW_LAST_TITLE=-60  # the tick of the last "title" run
 
 # Marks the row as due. The reason decides how soon to look at the home screen again.
 # Reasons: boot, sleep, wake, remove, switch, minute, title, refresh, art, stamp.
@@ -515,20 +519,44 @@ cw_take_request() {
     [ "$_cw_r" = wake ] && CW_NEXT=$((CW_TICK + 45))
 }
 
-# The dates of the history files of the covered apps, one line (empty if none exist).
-cw_stamps() {
-    stat -c %Y "$CW_STREMIO" 2>/dev/null
+# The covered apps' history files. Build 2 adds its apps to these two functions, one line each.
+# Has one of them been written since the marker was touched? (the shell's own "-nt": no new program)
+cw_history_changed() {
+    [ "$CW_STREMIO" -nt "$CW_HIST_MARK" ]
 }
 
-# Every minute, in mode b only: has a covered app's history changed since the last look?
-cw_minute_check() {
+# A cheap fingerprint of which episode each title is on (not how far in): the ids and episode ids
+# in the history, run through cksum. Stremio's file has its quotes written as &quot;.
+cw_fingerprint() {
+    grep -o -e '_id&quot;:&quot;[^&]*' -e 'video_id&quot;:&quot;[^&]*' "$CW_STREMIO" 2>/dev/null | cksum
+}
+
+# Every 15 seconds, in mode b only: did a covered app save its history since the last look?
+#  - a different title or episode: the card should change soon (a "title" run, at most one a minute);
+#  - only the position moved: "minutes left" is refreshed once 5 minutes have passed since the last
+#    helper run (a "minute" run).
+# The first look only records. A history file saved in the same second as a look is seen at its next save.
+cw_history_check() {
     [ "$(pref cw_mode)" = a ] && return 0
     [ "$(pref cw_master)" = 0 ] && return 0
-    _cw_now=$(cw_stamps)
-    if [ "$_cw_now" != "$CW_STAMPS" ]; then
-        # The first look only records; later ones that differ mean something was watched.
-        [ -n "$CW_STAMPS" ] && cw_due minute
-        CW_STAMPS=$_cw_now
+    if cw_history_changed; then
+        touch "$CW_HIST_MARK"   # before the file is read, so a save during the read is seen next time
+        _cw_fp=$(cw_fingerprint)
+        if [ -z "$CW_FP" ]; then
+            CW_FP=$_cw_fp
+        elif [ "$_cw_fp" = "$CW_FP" ]; then
+            CW_FP_NEW=""
+            CW_POS_MOVED=1
+        else
+            CW_FP_NEW=$_cw_fp
+        fi
+    fi
+    if [ -n "$CW_FP_NEW" ] && [ $((CW_TICK - CW_LAST_TITLE)) -ge 60 ]; then
+        CW_FP=$CW_FP_NEW; CW_FP_NEW=""; CW_POS_MOVED=0; CW_LAST_TITLE=$CW_TICK
+        cw_due title
+    elif [ "$CW_POS_MOVED" = 1 ] && [ $((CW_TICK - CW_LAST_RUN)) -ge 300 ]; then
+        CW_POS_MOVED=0
+        cw_due minute
     fi
 }
 
@@ -648,7 +676,7 @@ cw_watch_check() {
 cw_tick() {
     CW_TICK=$((CW_TICK + 1))
     [ -f "$UPD/cw_request" ] && cw_take_request
-    [ $((CW_TICK % 60)) -eq 0 ] && cw_minute_check
+    [ $((CW_TICK % 15)) -eq 0 ] && cw_history_check
     [ $((CW_TICK % 60)) -eq 0 ] && cw_watch_check
     [ $((CW_TICK % 1800)) -eq 0 ] && cw_refresh_check
     if [ "$CW_ART_AT" -gt 0 ] && [ "$CW_TICK" -ge "$CW_ART_AT" ]; then CW_ART_AT=0; cw_due art; fi
@@ -675,7 +703,7 @@ until pm path "$PKG" >/dev/null 2>&1; do
     sleep 3
 done
 
-rm -f "$UPD/screen" "$PREFS_MARK"   # the app writes the screen state afresh when it starts
+rm -f "$UPD/screen" "$PREFS_MARK" "$CW_HIST_MARK"   # the app writes the screen state afresh when it starts
 pm grant "$PKG" android.permission.RECORD_AUDIO
 appops set "$PKG" SYSTEM_ALERT_WINDOW allow
 install_tile

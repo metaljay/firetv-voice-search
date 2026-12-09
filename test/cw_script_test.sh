@@ -32,27 +32,24 @@ RUNSF="$TMP/runs"; : > "$RUNSF"; OUT="cw: state=on cards=3 wrote=1 wall=900ms cp
 app_process() { echo x >> "$RUNSF"; echo "$OUT"; }
 nice() { shift 2; "$@"; }   # the real one lowers the priority; here it just runs the command
 runs() { wc -l < "$RUNSF" | tr -d " "; }
-STAMP="1000"
 chown() { :; }; chcon() { :; }; chmod() { :; }
 
 eval "$(extract cw_due)"
 eval "$(extract cw_take_request)"
-eval "$(extract cw_stamps)"
-eval "$(extract cw_minute_check)"
+eval "$(extract cw_history_changed)"; eval "$(extract cw_fingerprint)"; eval "$(extract cw_history_check)"
 eval "$(extract cw_home_showing)"
 eval "$(extract cw_own)"
 eval "$(extract cw_cache_stamp)"; eval "$(extract cw_refresh_check)"; eval "$(extract cw_watch_check)"
 eval "$(extract cw_maybe_run)"
 eval "$(extract cw_tick)"
-for f in cw_due cw_take_request cw_stamps cw_minute_check cw_home_showing cw_own cw_cache_stamp cw_refresh_check cw_watch_check cw_maybe_run cw_tick; do
+for f in cw_due cw_take_request cw_history_changed cw_fingerprint cw_history_check cw_home_showing cw_own cw_cache_stamp cw_refresh_check cw_watch_check cw_maybe_run cw_tick; do
     [ -n "$(extract $f)" ] || { echo "FAIL could not find $f in service.sh"; exit 1; }
 done
-cw_stamps() { echo "$STAMP"; }   # the real one uses the device's stat
 CACHE=a   # Amazon's cache files' dates, as the script sees them
 real_cache_stamp=$(extract cw_cache_stamp)
 cw_cache_stamp() { echo "$CACHE"; }
 
-CW_TICK=0; CW_DUE=0; CW_REASON=""; CW_NEXT=0; CW_TRIES=0; CW_STAMPS=""; CW_HELD=0; CW_STAMP=a; CW_LAST=ok; CW_WATCH=0; CW_ART_AT=0; CW_LAST_RUN=0
+CW_TICK=0; CW_DUE=0; CW_REASON=""; CW_NEXT=0; CW_TRIES=0; CW_HELD=0; CW_FP=""; CW_FP_NEW=""; CW_POS_MOVED=0; CW_LAST_TITLE=-60; CW_STAMP=a; CW_LAST=ok; CW_WATCH=0; CW_ART_AT=0; CW_LAST_RUN=0
 
 # --- the app's request file
 echo "sleep" > "$UPD/cw_request"
@@ -103,32 +100,69 @@ cw_tick
 check "reason keeps letters only" xrm "$CW_REASON"
 POWER="mWakefulness=Awake"; CW_DUE=0
 
-# --- the minute check
-CW_TICK=0; CW_DUE=0; : > "$RUNSF"; CW_STAMPS=""; PREF_MODE=""; PREF_MASTER=""; STAMP=1000
-cw_minute_check
-check "minute check: the first look only records" 0 "$CW_DUE"
-cw_minute_check
-check "minute check: unchanged -> not due" 0 "$CW_DUE"
-STAMP=2000
-cw_minute_check
-check "minute check: a changed history file -> due" 1 "$CW_DUE"
-check "minute check: reason" minute "$CW_REASON"
-CW_DUE=0
-cw_minute_check
-check "minute check: seen once, not again" 0 "$CW_DUE"
-PREF_MODE=a; STAMP=3000
-cw_minute_check
-check "mode a: the minute check never asks" 0 "$CW_DUE"
-PREF_MODE=b; PREF_MASTER=0; STAMP=4000
-cw_minute_check
-check "master off: no minute check" 0 "$CW_DUE"
-PREF_MASTER=1
-# it runs from the loop every 60th tick only
-CW_TICK=58; CW_STAMPS=4000; STAMP=5000; CW_DUE=0; TOP="mResumedActivity: ActivityRecord{2 u0 com.stremio.one/.MainActivity t2}"
+# --- the history check: every 15 s, a cheap fingerprint of which episode each title is on
+CW_STREMIO="$TMP/core.xml"; CW_HIST_MARK="$TMP/history.mark"
+cp "$(dirname "$SERVICE")/../test/fixtures/cw/stremio_core.xml" "$CW_STREMIO"
+saved() { touch -t 202001010000 "$CW_HIST_MARK"; }   # the app saved its history: newer than the last look
+TOP="mResumedActivity: ActivityRecord{2 u0 com.stremio.one/.MainActivity t2}"
+reset_hist() { CW_TICK=1000; CW_DUE=0; CW_NEXT=0; CW_FP=""; CW_FP_NEW=""; CW_POS_MOVED=0; CW_LAST_TITLE=-60; CW_LAST_RUN=1000; : > "$RUNSF"; PREF_MODE=b; PREF_MASTER=""; rm -f "$CW_HIST_MARK"; }
+# an episode change (what the fingerprint is for), and a position change (what it ignores)
+next_episode() { sed 's/tt0000001:2:3/tt0000001:2:4/' "$CW_STREMIO" > "$CW_STREMIO.new"; mv "$CW_STREMIO.new" "$CW_STREMIO"; }
+prev_episode() { sed 's/tt0000001:2:4/tt0000001:2:3/' "$CW_STREMIO" > "$CW_STREMIO.new"; mv "$CW_STREMIO.new" "$CW_STREMIO"; }
+moved() { sed "s/timeOffset&quot;:600000/timeOffset\&quot;:$1/" "$CW_STREMIO" > "$CW_STREMIO.new"; mv "$CW_STREMIO.new" "$CW_STREMIO"; }
+fp_a=$(cw_fingerprint); next_episode; fp_b=$(cw_fingerprint); prev_episode
+check "fingerprint: the same file gives the same print" "$fp_a" "$(cw_fingerprint)"
+check "fingerprint: another episode gives another" 1 "$([ "$fp_a" != "$fp_b" ] && echo 1 || echo 0)"
+moved 650000; check "fingerprint: a position moving doesn't change it" "$fp_a" "$(cw_fingerprint)"; moved 600000
+CW_STREMIO="$TMP/none.xml"; check "fingerprint: no file: still a value, no error" 1 "$([ -n "$(cw_fingerprint)" ] && echo 1 || echo 0)"
+CW_STREMIO="$TMP/core.xml"
+
+reset_hist
+cw_history_check
+check "history: the first look only records" "0 1" "$CW_DUE $([ -n "$CW_FP" ] && echo 1 || echo 0)"
+cw_history_check
+check "history: file unchanged since the look: nothing" 0 "$CW_DUE"
+saved; moved 650000; CW_TICK=1015; cw_history_check
+check "history: only the position moved, 15 s after the last run: not due" "0 1" "$CW_DUE $CW_POS_MOVED"
+CW_TICK=1285; cw_history_check
+check "history: still within 5 minutes of the last run: not due" 0 "$CW_DUE"
+CW_TICK=1300; cw_history_check
+check "history: 5 minutes since the last run: a minute run" "1 minute 0" "$CW_DUE $CW_REASON $CW_POS_MOVED"
+CW_DUE=0; cw_history_check
+check "history: and not asked for again" 0 "$CW_DUE"
+
+# a different episode: asked for at the very next 15 s look
+reset_hist; cw_history_check; saved; next_episode; CW_TICK=1015
+cw_history_check
+check "history: a different episode is due at the next look, 'title'" "1 title" "$CW_DUE $CW_REASON"
+# ... and never twice within a minute
+CW_DUE=0; saved; prev_episode; CW_TICK=1030; cw_history_check
+check "history: another change 15 s later: held back" 0 "$CW_DUE"
+CW_TICK=1045; cw_history_check
+check "history: still held at 30 s" 0 "$CW_DUE"
+CW_TICK=1075; cw_history_check
+check "history: asked for once a minute has passed" "1 title" "$CW_DUE $CW_REASON"
+CW_DUE=0; CW_TICK=1090; cw_history_check
+check "history: and then not again" 0 "$CW_DUE"
+# a run for a title that was running a moment ago (position only) doesn't also run for the position
+reset_hist; cw_history_check; saved; next_episode; moved 700000; CW_LAST_RUN=0; CW_TICK=1015; cw_history_check
+check "history: a title and a position change together: one ask" "1 title 0" "$CW_DUE $CW_REASON $CW_POS_MOVED"
+prev_episode; moved 600000
+
+# mode a and the master switch never ask
+reset_hist; cw_history_check; saved; next_episode; PREF_MODE=a; CW_TICK=1015; cw_history_check
+check "mode a: the history check never asks" 0 "$CW_DUE"
+PREF_MODE=b; PREF_MASTER=0; cw_history_check
+check "master off: the history check never asks" 0 "$CW_DUE"
+PREF_MASTER=""; prev_episode
+# it runs from the loop every 15th tick only, and the helper then runs (a covered app is in front)
+reset_hist; cw_history_check; saved; next_episode; CW_TICK=1017; CW_LAST_TITLE=-60
+cw_tick; cw_tick
+check "loop: ticks 1018 and 1019 don't look" "0 0" "$CW_DUE $(runs)"
 cw_tick
-check "loop: tick 59 doesn't look" 0 "$CW_DUE"
-cw_tick
-check "loop: tick 60 looks, and the helper runs (a covered app is in front)" 1 "$(runs)"
+check "loop: tick 1020 looks, and the helper runs" "1 [title]" "$(runs) $(tail -n 1 "$LOG" | sed 's/.* \(\[.*\]\)$/\1/')"
+prev_episode
+PREF_MODE=a   # (the refresh tests below are about Amazon's files, not the history)
 
 # --- the 30-minute refresh runs only when something can have changed
 TOP="mResumedActivity: ActivityRecord{2 u0 com.stremio.one/.MainActivity t2}"
