@@ -52,13 +52,24 @@ public final class SetupCheck {
         return check(schema, rows, receiverPresent, SMILE);
     }
 
-    @SuppressWarnings("unchecked")
-    public static Result check(Map<String, List<String>> schema, List<Store.Record> rows, boolean receiverPresent, Codec codec) {
+    /**
+     * Do the two tables still have exactly the columns this code was built for? Null if so, else why not.
+     * Asked before the row is read: with a renamed column the read itself would fail, and that must
+     * show as "paused", not as an error.
+     */
+    public static String schemaProblem(Map<String, List<String>> schema) {
         List<String> cache = schema.get("cache");
         List<String> tag = schema.get("cache_tag");
-        if (cache == null || tag == null) return paused("the saved-card tables aren't there");
-        if (!new HashSet<String>(cache).equals(CACHE_COLUMNS)) return paused("the saved-card table changed");
-        if (!new HashSet<String>(tag).equals(TAG_COLUMNS)) return paused("the tag table changed");
+        if (cache == null || tag == null) return "the saved-card tables aren't there";
+        if (!new HashSet<String>(cache).equals(CACHE_COLUMNS)) return "the saved-card table changed";
+        if (!new HashSet<String>(tag).equals(TAG_COLUMNS)) return "the tag table changed";
+        return null;
+    }
+
+    @SuppressWarnings("unchecked")
+    public static Result check(Map<String, List<String>> schema, List<Store.Record> rows, boolean receiverPresent, Codec codec) {
+        String problem = schemaProblem(schema);
+        if (problem != null) return paused(problem);
         if (!receiverPresent) return paused("the home screen's refresh signal isn't there");
 
         Store.Record found = null;

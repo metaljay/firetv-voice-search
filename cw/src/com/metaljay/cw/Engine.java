@@ -90,7 +90,10 @@ public final class Engine {
      */
     public static Result run(Store store, Signal signal, Ids ids, List<WatchItem> picks, long now) {
         try {
-            SetupCheck.Result chk = SetupCheck.check(store.schema(), store.continueRows(), signal.receiverPresent());
+            // The columns are checked before the row is read: a renamed column would make the read itself fail
+            Map<String, List<String>> schema = store.schema();
+            List<Store.Record> rows = SetupCheck.schemaProblem(schema) == null ? store.continueRows() : Collections.<Store.Record>emptyList();
+            SetupCheck.Result chk = SetupCheck.check(schema, rows, signal.receiverPresent());
             if (chk.rowMissing) {
                 // Amazon is about to download the row again. A signal while the home screen is in the
                 // background prompts that; our cards go in on the next run.

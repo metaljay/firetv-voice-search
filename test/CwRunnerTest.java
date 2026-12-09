@@ -149,6 +149,22 @@ public class CwRunnerTest {
         CwKit.check("changed setup: paused with a reason, nothing written", "paused".equals(o5.state) && !o5.reason.isEmpty() && !o5.wrote && changed.log.isEmpty());
         CwKit.check("changed setup: status says paused", read(new File(e5.cwDir, "status")).contains("state=paused"));
 
+        // a renamed column makes reading the row fail: that is "paused" too, not an error, and nothing is written
+        final CwRowTest.FakeStore renamed = new CwRowTest.FakeStore();
+        renamed.schema.get("cache").set(renamed.schema.get("cache").indexOf("locale"), "locale2");
+        Store unreadable = new Store() {
+            public Map<String, List<String>> schema() { return renamed.schema(); }
+            public List<Store.Record> continueRows() { throw new IllegalStateException("no such column: c.locale"); }
+            public List<Long> ourRecordIds() { throw new IllegalStateException("nothing may be read"); }
+            public void write(List<Store.Record> u, long r, byte[] d, List<Long> del) { throw new IllegalStateException("nothing may be written"); }
+            public void untag(long r) { throw new IllegalStateException("nothing may be written"); }
+            public void retag(long r) { throw new IllegalStateException("nothing may be written"); }
+        };
+        Runner.Env e5b = env(tmp(), null, false, renamed);
+        e5b.store = unreadable;
+        Runner.Outcome o5b = Runner.run(e5b);
+        CwKit.check("renamed column (the read would fail): paused, not an error, nothing written", "paused".equals(o5b.state) && !o5b.wrote && !o5b.reason.isEmpty());
+
         // history file problems
         Runner.Env e6 = env(tmp(), null, false, new CwRowTest.FakeStore());
         e6.stremioCore.delete();
