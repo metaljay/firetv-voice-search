@@ -482,14 +482,22 @@ CW_DEX="$MODDIR/cw.dex"                 # the root helper: runs once, then exits
 CW_STREMIO=/data/data/com.stremio.one/shared_prefs/core.xml
 CW_TICK=0          # seconds since the loop began (counted in calls, so a clock jump can't confuse it)
 CW_DUE=0           # 1: the home screen's row should be brought up to date
-CW_REASON=""       # why: sleep, remove, switch, minute, refresh, boot
+CW_REASON=""       # why (see cw_due)
 CW_NEXT=0          # the next tick at which to look again (only used while waiting for the home screen to go away)
+CW_HOME_DB=/data/data/com.amazon.tv.launcher/databases/mbcache.db   # Amazon's cache; only its dates are looked at
+CW_STAMP=""        # its dates and sizes after our last run
+CW_LAST=""         # how our last run ended: ok, waiting or error
+CW_LAST_RUN=0      # the tick of our last run
+CW_WATCH=0         # 1: the retries for a missing row have run out; look at Amazon's files once a minute
+CW_ART_AT=0        # the tick at which a picture waiting for a retry is due (0: none)
 CW_HELD=0          # the tick at which a due run was first held back by the home screen (0: not held)
 CW_TRIES=0         # runs in a row that found the row missing or failed
 CW_STAMPS=""       # modification dates of the covered apps' history files at the last look
 
 # Marks the row as due. The reason decides how soon to look at the home screen again.
+# Reasons: boot, sleep, wake, remove, switch, minute, title, refresh, art, stamp.
 cw_due() {
+    [ "$1" = stamp ] || CW_WATCH=0   # anything but a change of Amazon's files starts the count for a missing row afresh
     CW_DUE=1
     CW_REASON=$1
     CW_NEXT=0
@@ -574,29 +582,66 @@ cw_maybe_run() {
     fi
     CW_HELD=0
     cw_own
-    _cw_out=$(CLASSPATH="$CW_DEX" app_process /system/bin com.metaljay.cw.Main run 2>&1 | tail -n 1)
+    # At low priority (nice), so a run never takes the processor from something being watched.
+    _cw_out=$(CLASSPATH="$CW_DEX" nice -n 10 app_process /system/bin com.metaljay.cw.Main run 2>&1 | tail -n 1)
     cw_own
     say "$_cw_out [$CW_REASON]"
+    CW_LAST_RUN=$CW_TICK
+    CW_STAMP=$(cw_cache_stamp)   # taken after the run, so our own write doesn't count as Amazon's change
+    # A picture still waiting for a retry ("art=<seconds>"): look again then, but not within 2 minutes.
+    _cw_a=""
+    case "$_cw_out" in *" art="*) _cw_a=${_cw_out#* art=}; _cw_a=${_cw_a%% *} ;; esac
+    case "$_cw_a" in ""|*[!0-9]*) CW_ART_AT=0 ;; *) [ "$_cw_a" -lt 120 ] && _cw_a=120; CW_ART_AT=$((CW_TICK + _cw_a)) ;; esac
     case "$_cw_out" in
         *"state=waiting"*|*"state=error"*)
             # The row was missing (Amazon is downloading it again, which can take a long while after it
-            # dropped the row in the night) or something failed. Try again: every 30 seconds four times,
-            # then every minute while it is only missing ("waiting"), up to 25 tries in all. A failure
-            # ("error") stops after 4. The next sleep, wake or 30-minute check starts the count afresh.
+            # dropped the row in the night) or something failed. Try again after 30 seconds (four times),
+            # then 1, 2, 4, 8 and 16 minutes: nine retries in about half an hour. A failure ("error") is
+            # retried only three times. After that, a "missing" row is only looked at again when Amazon's
+            # cache files change (cw_watch_check); an error waits for the 30-minute check. The next
+            # sleep, wake or other request starts the count afresh.
+            case "$_cw_out" in *"state=waiting"*) CW_LAST=waiting ;; *) CW_LAST=error ;; esac
             CW_TRIES=$((CW_TRIES + 1))
             _cw_max=4
-            case "$_cw_out" in *"state=waiting"*) _cw_max=25 ;; esac
-            if [ "$CW_TRIES" -lt "$_cw_max" ]; then
-                if [ "$CW_TRIES" -lt 4 ]; then CW_NEXT=$((CW_TICK + 30)); else CW_NEXT=$((CW_TICK + 60)); fi
+            [ "$CW_LAST" = waiting ] && _cw_max=10
+            if [ "$CW_TRIES" -lt "$_cw_max" ] && [ "$CW_WATCH" = 0 ]; then
+                case "$CW_TRIES" in
+                    1|2|3|4) _cw_gap=30 ;; 5) _cw_gap=60 ;; 6) _cw_gap=120 ;; 7) _cw_gap=240 ;; 8) _cw_gap=480 ;; *) _cw_gap=960 ;;
+                esac
+                CW_NEXT=$((CW_TICK + _cw_gap))
             else
                 CW_DUE=0; CW_TRIES=0
+                [ "$CW_LAST" = waiting ] && CW_WATCH=1
             fi
             ;;
         *)
+            CW_LAST=ok
+            CW_WATCH=0
             CW_DUE=0
             CW_TRIES=0
             ;;
     esac
+}
+
+# Amazon's own cache files for the home screen: date and size of each, on one line. It changes
+# whenever the home screen saves something, which is the only way our row can have been replaced.
+cw_cache_stamp() {
+    echo $(stat -c '%Y %s' "$CW_HOME_DB" "$CW_HOME_DB-wal" 2>/dev/null)
+}
+
+# Every 30 minutes: only worth a run if Amazon's cache files have changed since our last run, the last
+# run failed, or a picture is waiting for a retry. (It used to run every time.)
+cw_refresh_check() {
+    if [ "$(cw_cache_stamp)" != "$CW_STAMP" ] || [ "$CW_LAST" = error ] || [ "$CW_ART_AT" -gt 0 ]; then
+        cw_due refresh
+    fi
+}
+
+# Every minute, once the retries for a missing row have run out: run again only if Amazon's cache
+# files have changed since (it is probably downloading the row).
+cw_watch_check() {
+    [ "$CW_WATCH" = 1 ] || return 0
+    [ "$(cw_cache_stamp)" != "$CW_STAMP" ] && cw_due stamp
 }
 
 # Called once a second.
@@ -604,7 +649,9 @@ cw_tick() {
     CW_TICK=$((CW_TICK + 1))
     [ -f "$UPD/cw_request" ] && cw_take_request
     [ $((CW_TICK % 60)) -eq 0 ] && cw_minute_check
-    [ $((CW_TICK % 1800)) -eq 0 ] && cw_due refresh
+    [ $((CW_TICK % 60)) -eq 0 ] && cw_watch_check
+    [ $((CW_TICK % 1800)) -eq 0 ] && cw_refresh_check
+    if [ "$CW_ART_AT" -gt 0 ] && [ "$CW_TICK" -ge "$CW_ART_AT" ]; then CW_ART_AT=0; cw_due art; fi
     cw_maybe_run
 }
 

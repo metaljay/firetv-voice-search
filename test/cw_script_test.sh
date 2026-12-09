@@ -30,6 +30,7 @@ dumpsys() { echo "$1" >> "$DUMPF"; case "$1" in power) echo "  $POWER" ;; activi
 dumps() { wc -l < "$DUMPF" | tr -d " "; }
 RUNSF="$TMP/runs"; : > "$RUNSF"; OUT="cw: state=on cards=3 wrote=1 wall=900ms cpu=500ms peak=40000kB"
 app_process() { echo x >> "$RUNSF"; echo "$OUT"; }
+nice() { shift 2; "$@"; }   # the real one lowers the priority; here it just runs the command
 runs() { wc -l < "$RUNSF" | tr -d " "; }
 STAMP="1000"
 chown() { :; }; chcon() { :; }; chmod() { :; }
@@ -40,14 +41,18 @@ eval "$(extract cw_stamps)"
 eval "$(extract cw_minute_check)"
 eval "$(extract cw_home_showing)"
 eval "$(extract cw_own)"
+eval "$(extract cw_cache_stamp)"; eval "$(extract cw_refresh_check)"; eval "$(extract cw_watch_check)"
 eval "$(extract cw_maybe_run)"
 eval "$(extract cw_tick)"
-for f in cw_due cw_take_request cw_stamps cw_minute_check cw_home_showing cw_own cw_maybe_run cw_tick; do
+for f in cw_due cw_take_request cw_stamps cw_minute_check cw_home_showing cw_own cw_cache_stamp cw_refresh_check cw_watch_check cw_maybe_run cw_tick; do
     [ -n "$(extract $f)" ] || { echo "FAIL could not find $f in service.sh"; exit 1; }
 done
 cw_stamps() { echo "$STAMP"; }   # the real one uses the device's stat
+CACHE=a   # Amazon's cache files' dates, as the script sees them
+real_cache_stamp=$(extract cw_cache_stamp)
+cw_cache_stamp() { echo "$CACHE"; }
 
-CW_TICK=0; CW_DUE=0; CW_REASON=""; CW_NEXT=0; CW_TRIES=0; CW_STAMPS=""; CW_HELD=0
+CW_TICK=0; CW_DUE=0; CW_REASON=""; CW_NEXT=0; CW_TRIES=0; CW_STAMPS=""; CW_HELD=0; CW_STAMP=a; CW_LAST=ok; CW_WATCH=0; CW_ART_AT=0; CW_LAST_RUN=0
 
 # --- the app's request file
 echo "sleep" > "$UPD/cw_request"
@@ -125,15 +130,29 @@ check "loop: tick 59 doesn't look" 0 "$CW_DUE"
 cw_tick
 check "loop: tick 60 looks, and the helper runs (a covered app is in front)" 1 "$(runs)"
 
-# --- the 30-minute refresh
+# --- the 30-minute refresh runs only when something can have changed
+TOP="mResumedActivity: ActivityRecord{2 u0 com.stremio.one/.MainActivity t2}"
+refresh_at_1800() { CW_TICK=1799; CW_DUE=0; CW_NEXT=0; : > "$RUNSF"; cw_tick; }
+CACHE=a; CW_STAMP=a; CW_LAST=ok; CW_ART_AT=0
 CW_TICK=1798; CW_DUE=0; : > "$RUNSF"
 cw_tick
 check "refresh: tick 1799 isn't it" 0 "$(runs)"
 cw_tick
-check "refresh: tick 1800 runs the helper" 1 "$(runs)"
+check "refresh: tick 1800 with Amazon's files unchanged: no run" "0 0" "$(runs) $CW_DUE"
+CACHE=b; refresh_at_1800
+check "refresh: Amazon's files changed: runs the helper" 1 "$(runs)"
 check "refresh: reason" "[refresh]" "$(tail -n 1 "$LOG" | sed 's/.* \(\[.*\]\)$/\1/')"
+check "refresh: the new dates are remembered after the run" b "$CW_STAMP"
+refresh_at_1800
+check "refresh: and the next 30 minutes it doesn't run again" 0 "$(runs)"
+CW_LAST=error; refresh_at_1800
+check "refresh: last run failed: runs" 1 "$(runs)"
+check "refresh: a good run clears the failure" ok "$CW_LAST"
+CW_ART_AT=999999; refresh_at_1800
+check "refresh: a picture waiting for a retry: runs" 1 "$(runs)"
+CW_ART_AT=0
 TOP="mResumedActivity: ActivityRecord{1 u0 com.amazon.tv.launcher/.ui.HomeActivity_vNext t1}"
-CW_TICK=3598; : > "$RUNSF"; CW_DUE=0
+CACHE=c; CW_TICK=3598; : > "$RUNSF"; CW_DUE=0
 cw_tick; cw_tick
 check "refresh: never while the home screen is showing" 0 "$(runs)"
 check "refresh: held until it goes away" 1 "$CW_DUE"
@@ -141,24 +160,53 @@ TOP="mResumedActivity: ActivityRecord{2 u0 com.stremio.one/.MainActivity t2}"
 CW_TICK=$((CW_NEXT - 1)); cw_tick
 check "refresh: runs once the home screen is away" 1 "$(runs)"
 
-# --- the row missing: keeps trying (30 s four times, then every minute, 25 tries in all)
-CW_TICK=0; CW_DUE=0; : > "$RUNSF"; OUT="cw: state=waiting cards=0 wrote=0 reason=the row isn't saved right now wall=500ms"
+# the stamp itself: dates and sizes of the two cache files, from stat
+eval "$real_cache_stamp"
+stat() { shift 2; for _f in "$@"; do [ -f "$_f" ] && echo "${MT:-1} $(wc -c < "$_f" | tr -d ' ')"; done; }
+CW_HOME_DB="$TMP/mbcache.db"; MT=100
+check "stamp: no cache files: empty" "" "$(cw_cache_stamp)"
+echo abc > "$CW_HOME_DB"
+check "stamp: the database alone" "100 4" "$(cw_cache_stamp)"
+echo abcdef > "$CW_HOME_DB-wal"
+check "stamp: database and write-ahead file" "100 4 100 7" "$(cw_cache_stamp)"
+MT=101
+check "stamp: a new date changes it" "101 4 101 7" "$(cw_cache_stamp)"
+unset -f stat
+cw_cache_stamp() { echo "$CACHE"; }
+
+# --- the row missing: tries after 30 s four times, then 1, 2, 4, 8 and 16 minutes (nine retries), then
+# only when Amazon's cache files change
+CW_TICK=0; CW_DUE=0; CW_NEXT=0; CW_WATCH=0; CW_STAMP=a; CACHE=a; : > "$RUNSF"; OUT="cw: state=waiting cards=0 wrote=0 reason=the row isn't saved right now wall=500ms"
 cw_due sleep
 cw_tick
 check "waiting: ran once" 1 "$(runs)"
 check "waiting: still due" 1 "$CW_DUE"
-check "waiting: tries again in 30 s" $((CW_TICK + 30)) "$CW_NEXT"
-CW_TICK=$((CW_NEXT - 1)); cw_tick
-CW_TICK=$((CW_NEXT - 1)); cw_tick
-check "waiting: third try is 30 s on" 3 "$(runs)"
-check "waiting: fourth try is 30 s on" $((CW_TICK + 30)) "$CW_NEXT"
-CW_TICK=$((CW_NEXT - 1)); cw_tick
-check "waiting: after four tries it goes to every minute" $((CW_TICK + 60)) "$CW_NEXT"
-check "waiting: still due after four tries" 1 "$CW_DUE"
-n=4
-while [ "$CW_DUE" = 1 ] && [ "$n" -lt 40 ]; do CW_TICK=$((CW_NEXT - 1)); cw_tick; n=$((n + 1)); done
-check "waiting: gives up after 25 tries" 25 "$(runs)"
-check "waiting: and is no longer due" 0 "$CW_DUE"
+gaps=""
+n=0
+while [ "$CW_DUE" = 1 ] && [ "$n" -lt 40 ]; do
+    gaps="$gaps $((CW_NEXT - CW_TICK))"
+    CW_TICK=$((CW_NEXT - 1)); cw_tick; n=$((n + 1))
+done
+check "waiting: the gaps between tries" " 30 30 30 30 60 120 240 480 960" "$gaps"
+check "waiting: the first run plus nine retries" 10 "$(runs)"
+check "waiting: then no longer due, and watching Amazon's files" "0 1" "$CW_DUE $CW_WATCH"
+last=$(runs)
+CW_TICK=$((CW_TICK / 60 * 60 + 59)); cw_tick
+n=0; while [ "$n" -lt 5 ]; do CW_TICK=$((CW_TICK + 59)); CW_TICK=$((CW_TICK / 60 * 60 + 59)); cw_tick; n=$((n + 1)); done
+check "waiting: Amazon's files unchanged: no run in five minutes" "$last" "$(runs)"
+CACHE=b
+CW_TICK=$((CW_TICK / 60 * 60 + 59)); cw_tick
+check "waiting: a change in Amazon's files: one run" $((last + 1)) "$(runs)"
+check "waiting: with the reason 'stamp'" "[stamp]" "$(tail -n 1 "$LOG" | sed 's/.* \(\[.*\]\)$/\1/')"
+check "waiting: still missing: no new series of retries, still watching" "0 1" "$CW_DUE $CW_WATCH"
+CW_TICK=$((CW_TICK / 60 * 60 + 59)); cw_tick
+check "waiting: nothing more until it changes again" $((last + 1)) "$(runs)"
+OUT="cw: state=on cards=3 wrote=1 wall=900ms cpu=500ms peak=40000kB"; CACHE=c
+CW_TICK=$((CW_TICK / 60 * 60 + 59)); cw_tick
+check "waiting: the row is back: runs, stops watching" "$((last + 2)) 0 ok" "$(runs) $CW_WATCH $CW_LAST"
+OUT="cw: state=waiting cards=0 wrote=0 reason=the row isn't saved right now wall=500ms"
+cw_due sleep; cw_tick
+check "waiting: a new request starts the retries again" "0 1" "$CW_WATCH $CW_DUE"
 # a failure is retried only four times
 CW_TICK=0; : > "$RUNSF"; OUT="cw: state=error cards=0 wrote=0 reason=boom wall=500ms"
 cw_due sleep
@@ -215,11 +263,17 @@ CW_TICK=1000; CW_DUE=0; CW_NEXT=0; : > "$RUNSF"; : > "$DUMPF"
 cw_due refresh; cw_tick
 check "held: looks again in 10 s" $((CW_TICK + 10)) "$CW_NEXT"
 n=0; while [ "$CW_TICK" -lt 1119 ]; do cw_tick; n=$((n + 1)); done
-gap=$((CW_NEXT - CW_TICK))
 CW_TICK=$((CW_NEXT - 1)); cw_tick   # now 120 s after it was first held
 check "held for two minutes: next look 30 s on" $((CW_TICK + 30)) "$CW_NEXT"
 check "held: still nothing ran" 0 "$(runs)"
 CW_DUE=0
+
+# --- the helper is started politely
+TOP="mResumedActivity: ActivityRecord{2 u0 com.stremio.one/.MainActivity t2}"
+cw_due sleep; : > "$RUNSF"; CW_NEXT=0; : > "$TMP/nice"
+nice() { echo "$*" > "$TMP/nice"; shift 2; "$@"; }
+cw_tick
+check "the helper is started with nice -n 10" "-n 10 app_process /system/bin com.metaljay.cw.Main run" "$(cat "$TMP/nice")"
 
 # --- the settings are read when the file changes, not every second
 PREFS="$TMP/prefs.xml"; PREFS_MARK="$TMP/prefs.mark"
@@ -258,6 +312,36 @@ check "and off again" " off on off" "$A11Y"
 rm -f "$PREFS"; step; step; : > "$SEDF"; step
 check "no settings file: nothing is read" 0 "$(seds)"
 unset -f sed
+
+# --- a picture waiting for a retry: "art=<seconds>" in the result schedules one "art" run
+TOP="mResumedActivity: ActivityRecord{2 u0 com.stremio.one/.MainActivity t2}"
+CW_TICK=500; CW_DUE=0; CW_NEXT=0; CW_WATCH=0; CW_ART_AT=0; : > "$RUNSF"
+OUT="cw: state=on cards=3 wrote=1 wall=900ms cpu=500ms peak=40000kB pss=20000kB art=600"
+cw_due sleep; cw_tick
+check "art: the run that reports it" "1 $((CW_TICK + 600))" "$(runs) $CW_ART_AT"
+OUT="cw: state=on cards=3 wrote=0 wall=900ms cpu=500ms peak=40000kB pss=20000kB"
+n=0; while [ "$CW_TICK" -lt $((CW_ART_AT - 1)) ]; do cw_tick; n=$((n + 1)); done
+check "art: nothing runs before it is due" 1 "$(runs)"
+cw_tick
+check "art: runs at the right tick" "2 [art]" "$(runs) $(tail -n 1 "$LOG" | sed 's/.* \(\[.*\]\)$/\1/')"
+check "art: and not again once the picture is final" "0 0" "$CW_ART_AT $CW_DUE"
+OUT="cw: state=on cards=3 wrote=1 wall=900ms cpu=500ms peak=40000kB pss=20000kB art=30"
+cw_due sleep; cw_tick
+check "art: never sooner than 2 minutes" "$((CW_TICK + 120))" "$CW_ART_AT"
+OUT="cw: state=on cards=3 wrote=1 art=abc"
+cw_due sleep; cw_tick
+check "art: garbage is ignored" "0" "$CW_ART_AT"
+# an art run is held while the home screen shows, like any other
+OUT="cw: state=on cards=3 wrote=1 art=120"
+cw_due sleep; cw_tick
+TOP="mResumedActivity: ActivityRecord{1 u0 com.amazon.tv.launcher/.ui.HomeActivity_vNext t1}"; echo on > "$UPD_SCREEN"
+: > "$RUNSF"; CW_TICK=$((CW_ART_AT - 1)); cw_tick
+check "art: held while the home screen is showing" "0 1 art" "$(runs) $CW_DUE $CW_REASON"
+TOP="mResumedActivity: ActivityRecord{2 u0 com.stremio.one/.MainActivity t2}"
+OUT="cw: state=on cards=3 wrote=1"
+CW_TICK=$((CW_NEXT - 1)); cw_tick
+check "art: runs once the home screen is away" "1 0" "$(runs) $CW_DUE"
+rm -f "$UPD_SCREEN"
 
 # --- the working folder
 rm -rf "$CWDIR"; : > "$TMP/x"
