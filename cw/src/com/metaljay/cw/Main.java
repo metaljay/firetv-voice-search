@@ -85,7 +85,7 @@ public final class Main {
         }
         fixOwners(dbPath);
         System.out.println("cw: " + line + " wall=" + (System.currentTimeMillis() - t0) + "ms cpu=" + android.os.Process.getElapsedCpuTime()
-                + "ms peak=" + peakKb() + "kB");
+                + "ms peak=" + peakKb() + "kB pss=" + pssKb() + "kB");
         System.exit(code);
     }
 
@@ -95,6 +95,22 @@ public final class Main {
             String l;
             while ((l = r.readLine()) != null) {
                 if (l.startsWith("VmHWM:")) return Long.parseLong(l.replaceAll("[^0-9]", ""));
+            }
+        } catch (Exception ignored) {
+            // not available
+        }
+        return -1;
+    }
+
+    /**
+     * This run's own share of memory (PSS, in kB): what it adds, with memory shared with other apps
+     * counted only in proportion. "peak" above counts all of it, so it looks much bigger. -1 if unreadable.
+     */
+    static long pssKb() {
+        try (BufferedReader r = new BufferedReader(new FileReader("/proc/self/smaps_rollup"))) {
+            String l;
+            while ((l = r.readLine()) != null) {
+                if (l.startsWith("Pss:")) return Long.parseLong(l.replaceAll("[^0-9]", ""));
             }
         } catch (Exception ignored) {
             // not available
