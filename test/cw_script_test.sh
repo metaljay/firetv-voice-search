@@ -37,12 +37,12 @@ chown() { :; }; chcon() { :; }; chmod() { :; }
 eval "$(extract cw_due)"
 eval "$(extract cw_take_request)"
 eval "$(extract cw_history_changed)"; eval "$(extract cw_fingerprint)"; eval "$(extract cw_history_check)"
-eval "$(extract cw_home_showing)"
+eval "$(extract cw_read_screen)"; eval "$(extract cw_home_showing)"
 eval "$(extract cw_own)"
 eval "$(extract cw_cache_stamp)"; eval "$(extract cw_refresh_check)"; eval "$(extract cw_watch_check)"
 eval "$(extract cw_maybe_run)"
 eval "$(extract cw_tick)"
-for f in cw_due cw_take_request cw_history_changed cw_fingerprint cw_history_check cw_home_showing cw_own cw_cache_stamp cw_refresh_check cw_watch_check cw_maybe_run cw_tick; do
+for f in cw_due cw_take_request cw_history_changed cw_fingerprint cw_history_check cw_read_screen cw_home_showing cw_own cw_cache_stamp cw_refresh_check cw_watch_check cw_maybe_run cw_tick; do
     [ -n "$(extract $f)" ] || { echo "FAIL could not find $f in service.sh"; exit 1; }
 done
 CACHE=a   # Amazon's cache files' dates, as the script sees them
@@ -191,7 +191,7 @@ CW_LAST=error; refresh_at_1800
 check "refresh: last run failed: runs" 1 "$(runs)"
 check "refresh: a good run clears the failure" ok "$CW_LAST"
 CW_ART_AT=999999; refresh_at_1800
-check "refresh: a picture waiting for a retry: runs" 1 "$(runs)"
+check "refresh: a picture waiting for a retry does not start the helper by itself (its own timer does)" 0 "$(runs)"
 CW_ART_AT=0
 TOP="mResumedActivity: ActivityRecord{1 u0 com.amazon.tv.launcher/.ui.HomeActivity_vNext t1}"
 CACHE=c; CW_TICK=3598; : > "$RUNSF"; CW_DUE=0
@@ -243,12 +243,38 @@ check "waiting: with the reason 'stamp'" "[stamp]" "$(tail -n 1 "$LOG" | sed 's/
 check "waiting: still missing: no new series of retries, still watching" "0 1" "$CW_DUE $CW_WATCH"
 CW_TICK=$((CW_TICK / 60 * 60 + 59)); cw_tick
 check "waiting: nothing more until it changes again" $((last + 1)) "$(runs)"
-OUT="cw: state=on cards=3 wrote=1 wall=900ms cpu=500ms peak=40000kB"; CACHE=c
-CW_TICK=$((CW_TICK / 60 * 60 + 59)); cw_tick
-check "waiting: the row is back: runs, stops watching" "$((last + 2)) 0 ok" "$(runs) $CW_WATCH $CW_LAST"
+minutes() { _m=0; while [ "$_m" -lt "$1" ]; do CW_TICK=$((CW_TICK / 60 * 60 + 59)); cw_tick; _m=$((_m + 1)); done; }
+# the floor: a change in Amazon's files within 5 minutes of the last run waits until 5 minutes have passed
+CACHE=c; minutes 1
+check "waiting: a change a minute after the last run: not yet" $((last + 1)) "$(runs)"
+minutes 5
+check "waiting: ...and run once 5 minutes have passed" $((last + 2)) "$(runs)"
+OUT="cw: state=on cards=3 wrote=1 wall=900ms cpu=500ms peak=40000kB"; CACHE=d; minutes 6
+check "waiting: the row is back: runs, stops watching" "$((last + 3)) 0 ok" "$(runs) $CW_WATCH $CW_LAST"
 OUT="cw: state=waiting cards=0 wrote=0 reason=the row isn't saved right now wall=500ms"
 cw_due sleep; cw_tick
 check "waiting: a new request starts the retries again" "0 1" "$CW_WATCH $CW_DUE"
+# --- asleep (the app wrote "off"): one retry after 30 s, then only watching Amazon's files, no sooner
+# than 5 minutes after the last run; with the screen on the full schedule stays
+echo off > "$UPD/screen"
+CW_TICK=0; CW_DUE=0; CW_NEXT=0; CW_WATCH=0; CW_TRIES=0; CW_STAMP=a; CACHE=a; CW_LAST_RUN=0; : > "$RUNSF"; OUT="cw: state=waiting cards=0 wrote=0 reason=the row isn't saved right now wall=500ms"
+cw_due sleep; cw_tick
+check "asleep: first run, due again in 30 s" "1 1 30" "$(runs) $CW_DUE $((CW_NEXT - CW_TICK))"
+CW_TICK=$((CW_NEXT - 1)); cw_tick
+check "asleep: one retry, then watching" "2 0 1" "$(runs) $CW_DUE $CW_WATCH"
+minutes 20
+check "asleep: Amazon's files unchanged: nothing for 20 minutes" 2 "$(runs)"
+CACHE=b; minutes 1
+check "asleep: a change after a long quiet time: one run at once" "3 1 0" "$(runs) $CW_WATCH $CW_DUE"
+CACHE=c; minutes 1
+check "asleep: another change a minute later: not yet (5 minute floor)" 3 "$(runs)"
+minutes 5
+check "asleep: ...runs once the 5 minutes have passed" "4 1" "$(runs) $CW_WATCH"
+minutes 10
+check "asleep: and then nothing" 4 "$(runs)"
+cw_due wake; CW_NEXT=0; cw_tick
+check "asleep: a wake request starts afresh" "5 0" "$(runs) $CW_WATCH"
+rm -f "$UPD/screen"
 # a failure is retried only four times
 CW_TICK=0; : > "$RUNSF"; OUT="cw: state=error cards=0 wrote=0 reason=boom wall=500ms"
 cw_due sleep
@@ -390,6 +416,9 @@ rm -rf "$CWDIR"; : > "$TMP/x"
 cw_own
 check "working folder is made" yes "$([ -d "$CWDIR" ] && echo yes || echo no)"
 
+# --- the marker files live in the app's own folder (root must not follow a link planted in /data/local/tmp)
+check "no marker file under /data/local/tmp" 0 "$(grep -c 'local/tmp/vs_' "$SERVICE")"
+check "markers are in the app's folder" 2 "$(grep -c -E '^(PREFS_MARK|CW_HIST_MARK)=\$UPD/' "$SERVICE")"
 # --- busybox's "[ a -nt b ]" is FALSE when b does not exist (the Mac's sh says true), so every "-nt"
 # against a marker file must test for a missing marker first. Found on the stick: with the marker never
 # made, the settings were never read and the history never noticed.

@@ -347,7 +347,7 @@ HELPER_LOCKED=0   # set when a version change is staged: the helper stays off un
 # (the app the voice button really searches in), "cw_master" and "cw_mode" (Continue Watching).
 # prefs_refresh, called once a second, reads the settings file again only when it is newer than a
 # marker file. The shell's own "-nt" does that comparison, so an idle second starts no program.
-PREFS_MARK=/data/local/tmp/vs_prefs.mark
+PREFS_MARK=$UPD/vs_prefs.mark   # in the app's own folder: /data/local/tmp can be written by adb's user, and root must not follow a link planted there
 PV_ACTIVE=""; PV_MASTER=""; PV_MODE=""
 PV_AGAIN=0   # 1: read once more next second (file dates are whole seconds, so a save in the same second as a read could be missed)
 
@@ -400,7 +400,7 @@ sync_helper() {
     # "active_target" is the app the voice button really searches in (the app writes it: the saved
     # choice, or the fallback when nothing is saved or the saved app is gone). Not written yet
     # (just booted, or an older version): leave things as they are.
-    active=$(pref active_target)
+    active=$PV_ACTIVE   # (what pref active_target gives, without starting a copy of the shell every second)
     [ -z "$active" ] && return 0
     want=0
     [ "$active" = tivimate ] && want=1
@@ -493,7 +493,7 @@ CW_WATCH=0         # 1: the retries for a missing row have run out; look at Amaz
 CW_ART_AT=0        # the tick at which a picture waiting for a retry is due (0: none)
 CW_HELD=0          # the tick at which a due run was first held back by the home screen (0: not held)
 CW_TRIES=0         # runs in a row that found the row missing or failed
-CW_HIST_MARK=/data/local/tmp/vs_history.mark   # empty; its date is "the last look at the history files"
+CW_HIST_MARK=$UPD/vs_history.mark   # (app's folder, see PREFS_MARK) empty; its date is "the last look at the history files"
 CW_FP=""           # fingerprint of the history at the last look (which episode each title is on)
 CW_FP_NEW=""       # a different fingerprint seen, waiting for its turn (title runs come at most once a minute)
 CW_POS_MOVED=0     # 1: only a position moved since the last run
@@ -571,6 +571,13 @@ cw_history_check() {
     fi
 }
 
+# The screen state the app last wrote ("on", "off"; empty if the file is missing: the app is not up yet),
+# left in CW_SCREEN.
+cw_read_screen() {
+    CW_SCREEN=""
+    [ -f "$UPD/screen" ] && read -r CW_SCREEN < "$UPD/screen"
+}
+
 # Is the home screen on the screen right now? Only then is it NOT safe to change its row (Amazon's
 # own refresh, and ours, are only noticed while it is in the background). The screen being off
 # counts as the background: the home screen app is still the "resumed" one then, so the power state
@@ -578,9 +585,8 @@ cw_history_check() {
 cw_home_showing() {
     # The app writes "on" or "off" to a file whenever the screen changes. Only when that file is
     # missing (the app is not up yet) is the system asked.
-    _cw_s=""
-    [ -f "$UPD/screen" ] && read -r _cw_s < "$UPD/screen"
-    case "$_cw_s" in
+    cw_read_screen
+    case "$CW_SCREEN" in
         off) return 1 ;;
         on) ;;
         *)
@@ -642,7 +648,14 @@ cw_maybe_run() {
             case "$_cw_out" in *"state=waiting"*) CW_LAST=waiting ;; *) CW_LAST=error ;; esac
             CW_TRIES=$((CW_TRIES + 1))
             _cw_max=4
-            [ "$CW_LAST" = waiting ] && _cw_max=10
+            if [ "$CW_LAST" = waiting ]; then
+                _cw_max=10
+                # Asleep (the app says the screen is off): one retry, then only watch Amazon's files.
+                # Last night every one of these retries found the row still missing; it came back only
+                # when Amazon's files changed.
+                cw_read_screen
+                [ "$CW_SCREEN" = off ] && _cw_max=2
+            fi
             if [ "$CW_TRIES" -lt "$_cw_max" ] && [ "$CW_WATCH" = 0 ]; then
                 case "$CW_TRIES" in
                     1|2|3|4) _cw_gap=30 ;; 5) _cw_gap=60 ;; 6) _cw_gap=120 ;; 7) _cw_gap=240 ;; 8) _cw_gap=480 ;; *) _cw_gap=960 ;;
@@ -668,18 +681,21 @@ cw_cache_stamp() {
     echo $(stat -c '%Y %s' "$CW_HOME_DB" "$CW_HOME_DB-wal" 2>/dev/null)
 }
 
-# Every 30 minutes: only worth a run if Amazon's cache files have changed since our last run, the last
-# run failed, or a picture is waiting for a retry. (It used to run every time.)
+# Every 30 minutes: only worth a run if Amazon's cache files have changed since our last run or the
+# last run failed. (It used to run every time. A picture waiting for a retry has its own timer,
+# CW_ART_AT in cw_tick, so it does not need this.)
 cw_refresh_check() {
-    if [ "$(cw_cache_stamp)" != "$CW_STAMP" ] || [ "$CW_LAST" = error ] || [ "$CW_ART_AT" -gt 0 ]; then
+    if [ "$(cw_cache_stamp)" != "$CW_STAMP" ] || [ "$CW_LAST" = error ]; then
         cw_due refresh
     fi
 }
 
 # Every minute, once the retries for a missing row have run out: run again only if Amazon's cache
-# files have changed since (it is probably downloading the row).
+# files have changed since (it is probably downloading the row), and not within 5 minutes of the last
+# run (in case our own change is what makes Amazon write).
 cw_watch_check() {
     [ "$CW_WATCH" = 1 ] || return 0
+    [ $((CW_TICK - CW_LAST_RUN)) -ge 300 ] || return 0
     [ "$(cw_cache_stamp)" != "$CW_STAMP" ] && cw_due stamp
 }
 
