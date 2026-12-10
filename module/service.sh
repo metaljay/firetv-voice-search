@@ -381,7 +381,8 @@ EOF
 # Once a second: picks up a changed settings file, and only then. The marker is touched before the
 # file is read, so a save made while it is being read still counts as newer next time.
 prefs_refresh() {
-    if [ "$PREFS" -nt "$PREFS_MARK" ]; then
+    # (busybox's "-nt" is false when the marker does not exist yet, so a missing marker is tested first)
+    if [ -f "$PREFS" ] && { [ ! -e "$PREFS_MARK" ] || [ "$PREFS" -nt "$PREFS_MARK" ]; }; then
         touch "$PREFS_MARK"
         prefs_read
         PV_AGAIN=1
@@ -522,7 +523,9 @@ cw_take_request() {
 # The covered apps' history files. Build 2 adds its apps to these two functions, one line each.
 # Has one of them been written since the marker was touched? (the shell's own "-nt": no new program)
 cw_history_changed() {
-    [ "$CW_STREMIO" -nt "$CW_HIST_MARK" ]
+    [ -f "$CW_STREMIO" ] || return 1
+    # busybox's "-nt" is false when the marker does not exist yet, so a missing marker means "never looked"
+    [ ! -e "$CW_HIST_MARK" ] || [ "$CW_STREMIO" -nt "$CW_HIST_MARK" ]
 }
 
 # A cheap fingerprint of which episode each title is on (not how far in): the ids and episode ids

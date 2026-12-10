@@ -382,4 +382,18 @@ rm -rf "$CWDIR"; : > "$TMP/x"
 cw_own
 check "working folder is made" yes "$([ -d "$CWDIR" ] && echo yes || echo no)"
 
+# --- busybox's "[ a -nt b ]" is FALSE when b does not exist (the Mac's sh says true), so every "-nt"
+# against a marker file must test for a missing marker first. Found on the stick: with the marker never
+# made, the settings were never read and the history never noticed.
+bad=$(grep -n -e ' -nt ' "$SERVICE" | grep -v -e '! -e' | head -3)
+check "every -nt in service.sh tests for a missing marker first" "" "$bad"
+HM="$TMP/hist.mark"; CW_STREMIO="$TMP/core.xml"; CW_HIST_MARK="$HM"
+rm -f "$HM"; echo x > "$CW_STREMIO"
+cw_history_changed; check "history: no marker yet counts as changed" 0 $?
+touch "$HM"; cw_history_changed; check "history: marker newer than the file is not a change" 1 $?
+rm -f "$CW_STREMIO"; rm -f "$HM"; cw_history_changed; check "history: no history file is not a change" 1 $?
+PREFS="$TMP/voice_search.xml"; PREFS_MARK="$TMP/prefs.mark"; PV_AGAIN=0
+echo '<string name="cw_mode">b</string>' > "$PREFS"; rm -f "$PREFS_MARK"
+prefs_refresh; check "prefs: read with no marker yet, marker made" "b yes" "$PV_MODE $([ -e "$PREFS_MARK" ] && echo yes || echo no)"
+
 [ "$fail" = 0 ] && echo "All Continue Watching script cases pass." || { echo "$fail Continue Watching script case(s) FAILED."; exit 1; }
