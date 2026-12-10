@@ -113,6 +113,14 @@ moved() { sed "s/timeOffset&quot;:600000/timeOffset\&quot;:$1/" "$CW_STREMIO" > 
 fp_a=$(cw_fingerprint); next_episode; fp_b=$(cw_fingerprint); prev_episode
 check "fingerprint: the same file gives the same print" "$fp_a" "$(cw_fingerprint)"
 check "fingerprint: another episode gives another" 1 "$([ "$fp_a" != "$fp_b" ] && echo 1 || echo 0)"
+# Stremio re-orders its list on every save (newest first): the same titles in another order are not a change
+CW_STREMIO="$TMP/order.xml"
+printf '%s' 'a&quot;_id&quot;:&quot;tt1&quot;,&quot;video_id&quot;:&quot;tt1:1:2&quot;,b&quot;_id&quot;:&quot;tt2&quot;,&quot;video_id&quot;:&quot;tt2&quot;' > "$CW_STREMIO"; fp_o1=$(cw_fingerprint)
+printf '%s' 'a&quot;_id&quot;:&quot;tt2&quot;,&quot;video_id&quot;:&quot;tt2&quot;,b&quot;_id&quot;:&quot;tt1&quot;,&quot;video_id&quot;:&quot;tt1:1:2&quot;' > "$CW_STREMIO"; fp_o2=$(cw_fingerprint)
+check "fingerprint: the same titles in another order give the same print" "$fp_o1" "$fp_o2"
+printf '%s' 'a&quot;_id&quot;:&quot;tt2&quot;,&quot;video_id&quot;:&quot;tt2&quot;,b&quot;_id&quot;:&quot;tt1&quot;,&quot;video_id&quot;:&quot;tt1:1:3&quot;' > "$CW_STREMIO"
+check "fingerprint: another order and another episode still differ" 1 "$([ "$fp_o1" != "$(cw_fingerprint)" ] && echo 1 || echo 0)"
+CW_STREMIO="$TMP/core.xml"
 moved 650000; check "fingerprint: a position moving doesn't change it" "$fp_a" "$(cw_fingerprint)"; moved 600000
 CW_STREMIO="$TMP/none.xml"; check "fingerprint: no file: still a value, no error" 1 "$([ -n "$(cw_fingerprint)" ] && echo 1 || echo 0)"
 CW_STREMIO="$TMP/core.xml"
