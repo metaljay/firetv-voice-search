@@ -2,6 +2,9 @@
 # Tests the Continue Watching part of module/service.sh with plain sh: the real functions are cut out
 # of the script and run against a temporary folder, with the system tools (dumpsys, app_process, stat)
 # replaced by stubs. Touches no stick. Run: sh test/cw_script_test.sh   (build.sh test does)
+# The Mac's sh and the stick's busybox differ (e.g. -nt with a missing file), so before a release also run it
+# there, in a temporary folder: push this file, test/fixtures/cw and module/service.sh to /data/local/tmp/x/{test,module},
+# then: su -c 'cd /data/local/tmp/x && TMPDIR=/data/local/tmp/x/tmp ASH_STANDALONE=1 /data/adb/magisk/busybox sh test/cw_script_test.sh'
 SERVICE="$(dirname "$0")/../module/service.sh"
 
 fail=0
