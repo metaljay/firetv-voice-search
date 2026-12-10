@@ -56,6 +56,7 @@ public class CwRunnerTest {
     /** A picture maker that never downloads: it says what a download would have given, and notes what it was asked. */
     static final class FakeArt implements Art.Maker {
         boolean provisional = true;
+        boolean failAll = false;   // every download fails: nothing can be drawn (what ArtComposer reports through Art.nothingDrawn)
         final List<Boolean> asked = new ArrayList<Boolean>();   // the "retry allowed" flag of each make() call
         final java.util.Set<String> existing = new java.util.HashSet<String>();   // files "on disk"
         public Art.Made make(WatchItem it, boolean retry) {
@@ -64,6 +65,7 @@ public class CwRunnerTest {
             String dir = "/storage/emulated/0/Documents/vs_cw/";
             if (existing.contains(fin)) return new Art.Made(dir + fin, false, false);
             if (existing.contains(tmp) && !retry) return new Art.Made(dir + tmp, true, false);
+            if (failAll) return Art.nothingDrawn(existing.contains(tmp) ? dir + tmp : null, true);
             if (provisional) { existing.add(tmp); return new Art.Made(dir + tmp, true, true); }
             existing.add(fin);
             return new Art.Made(dir + fin, false, true);
@@ -244,6 +246,28 @@ public class CwRunnerTest {
         Runner.Env e11 = env(d11, null, false, new CwRowTest.FakeStore()); e11.art = art11;
         Runner.Outcome o11 = Runner.run(e11);
         CwKit.check("pictures: all final from the start: nothing to wait for, no art.json", o11.artSeconds == 0 && !new File(e11.cwDir, "art.json").exists());
+
+        // a retry where every download fails keeps the provisional picture and stays scheduled
+        File d12 = tmp();
+        CwRowTest.FakeStore st12 = new CwRowTest.FakeStore();
+        FakeArt art12 = new FakeArt();
+        Runner.Env e12 = env(d12, null, false, st12); e12.art = art12;
+        Runner.run(e12);
+        String idx12 = read(new File(e12.cwDir, "cards.json"));
+        String saved12 = savedText(st12);
+        art12.failAll = true;
+        e12 = env(d12, null, false, st12); e12.art = art12; e12.now = NOW + 130000;   // past the 2 minutes: a retry is due
+        Runner.Outcome o12 = Runner.run(e12);
+        CwKit.check("pictures: a retry that fails completely keeps the provisional pictures", art12.existing.size() == 3);
+        CwKit.check("pictures: ... the cards keep the same pictures and the row is not rewritten", !o12.wrote && saved12.equals(savedText(st12)) && idx12.equals(read(new File(e12.cwDir, "cards.json"))));
+        CwKit.check("pictures: ... and the next retry is scheduled (later than the first)", o12.artSeconds >= 600);
+        // a card with no picture at all after failed downloads still reports a retry
+        File d13 = tmp();
+        FakeArt art13 = new FakeArt(); art13.failAll = true;
+        Runner.Env e13 = env(d13, null, false, new CwRowTest.FakeStore()); e13.art = art13;
+        Runner.Outcome o13 = Runner.run(e13);
+        CwKit.eq("pictures: nothing drawn, downloads failed: the retry is reported", 120L, o13.artSeconds);
+        CwKit.check("pictures: ... and remembered in art.json", new File(e13.cwDir, "art.json").exists());
 
         CwKit.done("Continue Watching run");
     }

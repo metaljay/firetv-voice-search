@@ -44,6 +44,18 @@ public final class Art {
         void tidy(java.util.List<WatchItem> picks);
     }
 
+    /**
+     * What to give a card when nothing at all could be drawn this time (no background, no poster).
+     * With a provisional picture already made: keep it, and count this as a failed try so the retry stays
+     * scheduled. With none: if a download failed (not "isn't there") the card keeps its web address for now
+     * but the retry is remembered (a result with no path); if everything is simply missing, nothing to remember.
+     */
+    public static Made nothingDrawn(String provisionalPath, boolean anyDownloadFailed) {
+        if (provisionalPath != null) return new Made(provisionalPath, true, true);
+        if (anyDownloadFailed) return new Made(null, true, true);
+        return null;
+    }
+
     /** What to draw, given what was actually downloaded. */
     public static String plan(boolean hasLogo, boolean hasBackdrop, boolean hasPoster) {
         if (hasBackdrop) return hasLogo ? LOGO : TEXT;

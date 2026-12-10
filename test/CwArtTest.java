@@ -55,7 +55,10 @@ public class CwArtTest {
         CwKit.check("v2 gives a different name from v1 for the same title", !Art.fileName(v1).equals(v1Name(sigV1)));
 
         // missing for good versus failed (what the picture waits for)
-        CwKit.check("background arrived, logo arrived: final", !Art.provisional(Art.OK, Art.OK));
+                CwKit.check("nothing drawn, provisional picture there: kept, counted as a failed try", Art.nothingDrawn("/p/x_tmp.jpg", true) != null && "/p/x_tmp.jpg".equals(Art.nothingDrawn("/p/x_tmp.jpg", true).path) && Art.nothingDrawn("/p/x_tmp.jpg", true).provisional && Art.nothingDrawn("/p/x_tmp.jpg", true).tried);
+        CwKit.check("nothing drawn, no picture, a download failed: no path but remembered", Art.nothingDrawn(null, true) != null && Art.nothingDrawn(null, true).path == null && Art.nothingDrawn(null, true).provisional && Art.nothingDrawn(null, true).tried);
+        CwKit.check("nothing drawn, no picture, everything simply missing: nothing to remember", Art.nothingDrawn(null, false) == null);
+CwKit.check("background arrived, logo arrived: final", !Art.provisional(Art.OK, Art.OK));
         CwKit.check("background arrived, logo missing for good (404): final", !Art.provisional(Art.OK, Art.MISSING));
         CwKit.check("background arrived, logo failed: provisional", Art.provisional(Art.OK, Art.FAILED));
         CwKit.check("background failed: provisional", Art.provisional(Art.FAILED, null));

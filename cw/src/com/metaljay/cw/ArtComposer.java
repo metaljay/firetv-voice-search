@@ -46,7 +46,10 @@ final class ArtComposer implements Art.Maker {
         // the poster is only the fallback for a background that isn't there (or didn't come)
         Fetched poster = backdrop.bitmap == null ? fetch(it.posterUrl) : null;
         String plan = Art.plan(logo != null && logo.bitmap != null, backdrop.bitmap != null, poster != null && poster.bitmap != null);
-        if (Art.NONE.equals(plan)) return null;
+        if (Art.NONE.equals(plan)) {
+            boolean failed = Art.FAILED.equals(backdrop.status) || (poster != null && Art.FAILED.equals(poster.status));
+            return Art.nothingDrawn(haveProvisional ? DIR_READ + "/" + tmpName : null, failed);
+        }
         boolean provisional = Art.provisional(backdrop.status, logo == null ? null : logo.status);
         // a retry that did no better must not replace a better provisional picture (text over the
         // background art beats a poster on a blur)
