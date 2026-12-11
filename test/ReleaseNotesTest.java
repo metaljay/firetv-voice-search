@@ -36,6 +36,12 @@ public class ReleaseNotesTest {
         summary("bullet marker removed",
                 "- Fixes the listening bar.\n- Another.",
                 "Fixes the listening bar. Another.");
+        // 2.8.0's notes: the first paragraph is the whole summary the TV shows, and fits without a cut.
+        String v28 = "Voice Search now keeps Continue Watching cards for Stremio, Nuvio, SmartTube, TiviMate and WuPlay on Amazon's home screen, and the settings are one simple screen: pick your app from big tiles, switch Continue Watching on or off, and four small links.";
+        summary("2.8.0 notes: first paragraph, then headed bullets",
+                v28 + "\n\n**New in 2.8.0**\n- **Continue Watching:** up to three cards.\n\n**Good to know**\n- Nothing else changes.",
+                v28);
+        urgent("2.8.0 notes are not urgent", v28, false);
         summary("empty notes", "", "");
         summary("null notes", null, "");
         summary("only a heading", "# Release 2.3", "");
