@@ -169,6 +169,7 @@ public class VoiceService extends Service {
         packages.addAction(Intent.ACTION_PACKAGE_ADDED);
         packages.addAction(Intent.ACTION_PACKAGE_REMOVED);
         packages.addAction(Intent.ACTION_PACKAGE_REPLACED);
+        packages.addAction(Intent.ACTION_PACKAGE_CHANGED); // an app switched off or on (pm disable-user / enable)
         packages.addDataScheme("package");
         registerReceiver(packageReceiver, packages);
         ChooserActivity.publishActiveTarget(this); // right after boot, and after any update

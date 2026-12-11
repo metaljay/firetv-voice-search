@@ -9,7 +9,11 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.ColorFilter;
+import android.graphics.Paint;
+import android.graphics.PixelFormat;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
@@ -183,7 +187,33 @@ public class ChooserActivity extends Activity {
         return t == Targets.AMAZON ? "Amazon" : t.name;
     }
 
+    /** A plain magnifying glass, drawn here (no picture file): Amazon's own launcher icon looks like a profile picture. */
+    private static final class SearchIcon extends Drawable {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        SearchIcon() {
+            paint.setColor(Color.WHITE);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeCap(Paint.Cap.ROUND);
+        }
+
+        @Override
+        public void draw(Canvas c) {
+            float w = getBounds().width();
+            float u = w / 100f;
+            paint.setStrokeWidth(10 * u);
+            float cx = getBounds().left + 42 * u, cy = getBounds().top + 42 * u;
+            c.drawCircle(cx, cy, 26 * u, paint);
+            c.drawLine(cx + 19 * u, cy + 19 * u, getBounds().left + 86 * u, getBounds().top + 86 * u, paint);
+        }
+
+        @Override public void setAlpha(int alpha) { paint.setAlpha(alpha); }
+        @Override public void setColorFilter(ColorFilter cf) { paint.setColorFilter(cf); }
+        @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
+    }
+
     private Drawable iconOf(Targets.Target t) {
+        if (t == Targets.AMAZON) return new SearchIcon();
         try {
             return getPackageManager().getApplicationIcon(t.packageName);
         } catch (PackageManager.NameNotFoundException | RuntimeException e) {
