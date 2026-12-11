@@ -140,7 +140,8 @@ public class UpdatesActivity extends Activity {
         }
 
         // The one switch: are updates checked for (weekly) at all.
-        body.addView(checksSwitch());
+        View checks = checksSwitch();
+        body.addView(checks);
 
         // Check now, and Go back when a previous version is kept.
         View check = button("Check now", "check", new Runnable() {
@@ -164,6 +165,13 @@ public class UpdatesActivity extends Activity {
         LinearLayout bottomRow = buttonRow(bottom);
         bottomRow.setPadding(0, dp(20), 0, 0);
         body.addView(bottomRow);
+        // Down from the switch always lands on Check now (the wide switch sits over the middle of the
+        // row, where "Go back" would otherwise be the nearest button), and Up comes back to the switch.
+        check.setId(View.generateViewId());
+        checks.setId(View.generateViewId());
+        checks.setNextFocusDownId(check.getId());
+        check.setNextFocusUpId(checks.getId());
+        if (bottom.length > 1) bottom[1].setNextFocusUpId(checks.getId());
 
         if (focus == null) focus = check;
         if (focusTag != null) {

@@ -138,7 +138,7 @@ public class ChooserActivity extends Activity {
             view = new LinearLayout(ChooserActivity.this);
             view.setOrientation(LinearLayout.VERTICAL);
             view.setGravity(Gravity.CENTER);
-            view.setPadding(dp(10), dp(10), dp(10), dp(10));
+            view.setPadding(dp(8), dp(8), dp(8), dp(8));
             view.setBackground(bg);
             bg.setCornerRadius(dp(18));
             view.setFocusable(true);
@@ -150,10 +150,10 @@ public class ChooserActivity extends Activity {
             if (d != null) icon.setImageDrawable(d);
             view.addView(icon, new LinearLayout.LayoutParams(dp(TILE_ICON), dp(TILE_ICON)));
 
-            name = text(label(t), 21, Color.WHITE);
+            name = text(label(t), 19, Color.WHITE);
             name.setGravity(Gravity.CENTER);
             name.setSingleLine(true);
-            name.setPadding(0, dp(6), 0, 0);
+            name.setPadding(0, dp(4), 0, 0);
             view.addView(name);
             paint();
         }
@@ -168,9 +168,10 @@ public class ChooserActivity extends Activity {
         }
     }
 
-    private static final int TILE_ICON = 72;
-    private static final int TILE_W = 232;
-    private static final int TILE_H = 140;
+    // The stick draws at 2x (960 x 540 dp on a 1080p TV), so the whole screen has to fit in 540 dp.
+    private static final int TILE_ICON = 58;
+    private static final int TILE_W = 216;
+    private static final int TILE_H = 114;
 
     /** The tile's name: Amazon's own search is just "Amazon". */
     private static String label(Targets.Target t) {
@@ -199,13 +200,13 @@ public class ChooserActivity extends Activity {
         root.setGravity(Gravity.CENTER_HORIZONTAL);
         root.setBackgroundColor(BACKGROUND);
         // Everything fits on one 1080p screen. The padding keeps it inside a TV's overscan edge.
-        root.setPadding(dp(72), dp(36), dp(72), dp(30));
+        root.setPadding(dp(48), dp(28), dp(48), dp(22));
 
         // One centred column, so the title, the tiles, the button and the links line up.
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
-        int wide = getResources().getDisplayMetrics().widthPixels - dp(144);
-        root.addView(col, new LinearLayout.LayoutParams(Math.min(dp(3 * TILE_W + 6 * 16), wide),
+        int wide = getResources().getDisplayMetrics().widthPixels - dp(96);
+        root.addView(col, new LinearLayout.LayoutParams(Math.min(dp(3 * (TILE_W + 12)), wide),
                 LinearLayout.LayoutParams.MATCH_PARENT));
 
         // Header: the title, and "Update ready" at the right when there is one.
@@ -213,9 +214,10 @@ public class ChooserActivity extends Activity {
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
         col.addView(header, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(56)));
-        TextView title = text("Voice Search", 32, Color.WHITE);
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(46)));
+        TextView title = text("Voice Search", 30, Color.WHITE);
         title.setTypeface(Typeface.DEFAULT_BOLD);
+        title.setPadding(dp(6), 0, 0, 0);
         header.addView(title, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         updateReady = actionButton("Update ready", "update", new View.OnClickListener() {
             @Override
@@ -231,14 +233,14 @@ public class ChooserActivity extends Activity {
         tileBox.setGravity(Gravity.CENTER_HORIZONTAL);
         LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        tlp.topMargin = dp(8);
+        tlp.topMargin = dp(2);
         col.addView(tileBox, tlp);
 
         LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        clp.topMargin = dp(14);
-        clp.leftMargin = dp(8);
-        clp.rightMargin = dp(8);
+        clp.topMargin = dp(10);
+        clp.leftMargin = dp(6);
+        clp.rightMargin = dp(6);
         col.addView(continueWatchingButton(), clp);
 
         // The four links.
@@ -247,7 +249,7 @@ public class ChooserActivity extends Activity {
         links.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        llp.topMargin = dp(18);
+        llp.topMargin = dp(16);
         col.addView(links, llp);
         links.addView(link("Updates", "updates", new View.OnClickListener() {
             @Override
@@ -280,7 +282,7 @@ public class ChooserActivity extends Activity {
         note.setVisibility(View.GONE);
         LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        nlp.topMargin = dp(10);
+        nlp.topMargin = dp(8);
         col.addView(note, nlp);
 
         // Scrolls only if a smaller screen can't fit it all; the remote's focus scrolls it.
@@ -345,7 +347,7 @@ public class ChooserActivity extends Activity {
                 final TileView tv = new TileView(t.target, t.selected);
                 tileViews.put(t.target.id, tv);
                 LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(TILE_W), dp(TILE_H));
-                lp.setMargins(dp(8), dp(8), dp(8), dp(8));
+                lp.setMargins(dp(6), dp(6), dp(6), dp(6));
                 line.addView(tv.view, lp);
                 tv.view.setOnFocusChangeListener(new View.OnFocusChangeListener() {
                     @Override
@@ -382,7 +384,7 @@ public class ChooserActivity extends Activity {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(28), dp(10), dp(28), dp(10));
+        row.setPadding(dp(24), dp(10), dp(24), dp(10));
         row.setTag("cw");
         final GradientDrawable bg = new GradientDrawable();
         bg.setCornerRadius(dp(18));
@@ -391,7 +393,7 @@ public class ChooserActivity extends Activity {
 
         LinearLayout words = new LinearLayout(this);
         words.setOrientation(LinearLayout.VERTICAL);
-        words.addView(text("Continue Watching", 24, Color.WHITE));
+        words.addView(text("Continue Watching", 22, Color.WHITE));
         cwDetail = text("", 15, ORANGE); // only when something is wrong (paused, trying again)
         cwDetail.setSingleLine(true);
         cwDetail.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -399,7 +401,7 @@ public class ChooserActivity extends Activity {
         words.addView(cwDetail);
         row.addView(words, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
-        cwValue = text("On", 26, ACCENT);
+        cwValue = text("On", 24, ACCENT);
         cwValue.setTypeface(Typeface.DEFAULT_BOLD);
         row.addView(cwValue);
 
@@ -522,10 +524,10 @@ public class ChooserActivity extends Activity {
     }
 
     private View actionButton(String label, String key, View.OnClickListener onClick) {
-        TextView b = text(label, 20, Color.WHITE);
+        TextView b = text(label, 18, Color.WHITE);
         b.setGravity(Gravity.CENTER);
         b.setSingleLine(true); // a label never breaks onto a second line
-        b.setPadding(dp(24), dp(9), dp(24), dp(9));
+        b.setPadding(dp(22), dp(7), dp(22), dp(7));
         b.setTag(key);
         final GradientDrawable bg = new GradientDrawable();
         bg.setColor(CARD);
