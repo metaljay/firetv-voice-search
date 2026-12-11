@@ -24,10 +24,12 @@ public final class Main {
     static final String HOME_DB = "/data/data/com.amazon.tv.launcher/databases/mbcache.db";
     static final String STREMIO_CORE = "/data/data/com.stremio.one/shared_prefs/core.xml";
     static final String NUVIO_PROGRESS = "/data/data/com.nuvio.tv/files/datastore/watch_progress_recent_preferences.preferences_pb";
+    static final String WUPLAY_LIBRARY = "/data/data/app.wuplay.androidtv/files/datastore/library.preferences_pb";
+    static final String SMARTTUBE_DIR = "/data/data/org.smarttube.stable/files/app_prefs";
     static final String TIVIMATE_DB = "/data/data/ar.tvplayer.tv/databases/TvPlayer.db";
 
     /**
-     * For tests on the stick only: --db, --prefs, --core, --nuvio, --tivimate and --cwdir point the run at copies, and
+     * For tests on the stick only: --db, --prefs, --core, --nuvio, --wuplay, --smarttube, --tivimate and --cwdir point the run at copies, and
      * --nosignal sends nothing. Without them the real paths are used.
      */
     static String opt(String[] args, String name, String dflt) {
@@ -59,6 +61,8 @@ public final class Main {
             e.prefs = new File(opt(args, "prefs", APP + "/shared_prefs/voice_search.xml"));
             e.stremioCore = new File(opt(args, "core", STREMIO_CORE));
             e.nuvioProgress = new File(opt(args, "nuvio", NUVIO_PROGRESS));
+            e.wuplayLibrary = new File(opt(args, "wuplay", WUPLAY_LIBRARY));
+            e.smartTubeDir = new File(opt(args, "smarttube", SMARTTUBE_DIR));
             String tiviPath = opt(args, "tivimate", TIVIMATE_DB);
             if (TiviMateReader.canOpen(new File(tiviPath))) {
                 tivi = new SqlTivi(tiviPath);

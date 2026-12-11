@@ -26,6 +26,8 @@ public final class Runner {
         public File prefs;          // shared_prefs/voice_search.xml
         public File stremioCore;    // Stremio's shared_prefs/core.xml
         public File nuvioProgress;  // Nuvio's files/datastore/watch_progress_recent_preferences.preferences_pb
+        public File wuplayLibrary;  // WuPlay's files/datastore/library.preferences_pb
+        public File smartTubeDir;   // SmartTube's files/app_prefs (the newest *_state_updater_data in it is read)
         public TiviMateReader.Db tivimate;   // TiviMate's database, read only (opened on first use); null: not there
         /**
          * Apps that are installed AND enabled right now (app codes). An app not in it gets no card and its
@@ -86,7 +88,21 @@ public final class Runner {
                 note(notes, "TiviMate's history couldn't be read");
             }
         }
-        // SmartTube and WuPlay: their readers join here when their histories have been looked at.
+        if (wanted(e, cfg, master, WatchItem.WUPLAY) && e.wuplayLibrary != null && e.wuplayLibrary.isFile()
+                && !Files.isSymbolicLink(e.wuplayLibrary.toPath())) {
+            try {
+                items.addAll(WuPlayReader.readFile(e.wuplayLibrary));
+            } catch (IOException | RuntimeException ex) {
+                note(notes, "WuPlay's history couldn't be read");
+            }
+        }
+        if (wanted(e, cfg, master, WatchItem.SMARTTUBE) && e.smartTubeDir != null) {
+            try {
+                items.addAll(SmartTubeReader.readDir(e.smartTubeDir));
+            } catch (IOException | RuntimeException ex) {
+                note(notes, "SmartTube's history couldn't be read");
+            }
+        }
         String readNote = notes.toString();
         if (!items.isEmpty() && e.meta != null) Engine.resolveNext(items, e.now, e.meta);
         List<WatchItem> picks = master ? CardPicker.pick(items, removed, e.now, e.available) : new ArrayList<WatchItem>();

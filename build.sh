@@ -36,7 +36,7 @@ APP_SRC=app/src
 # compile them; SqlStore, AndroidSignal and Main touch the stick and are only built into cw.dex.
 CW_SRC=cw/src/com/metaljay/cw
 CW_PURE=""
-for f in Smile Json WatchItem CardPicker StremioReader NuvioReader TiviMateReader NextEpisode Card RowWriter Store SetupCheck Engine Config NextCache Cinemeta Art Runner; do
+for f in Smile Json WatchItem CardPicker StremioReader NuvioReader WuPlayReader SmartTubeReader TiviMateReader NextEpisode Card RowWriter Store SetupCheck Engine Config NextCache Cinemeta Art Runner; do
     CW_PURE="$CW_PURE $CW_SRC/$f.java"
 done
 KEYSTORE=debug.keystore

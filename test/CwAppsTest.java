@@ -2,7 +2,10 @@ import com.metaljay.cw.Art;
 import com.metaljay.cw.CardPicker;
 import com.metaljay.cw.Json;
 import com.metaljay.cw.NuvioReader;
+import com.metaljay.cw.SmartTubeReader;
+import com.metaljay.cw.WuPlayReader;
 import com.metaljay.cw.Runner;
+import com.metaljay.cw.Store;
 import com.metaljay.cw.TiviMateReader;
 import com.metaljay.cw.WatchItem;
 
@@ -121,8 +124,137 @@ public class CwAppsTest {
         return CwPickerTest.item(app, id, type, ago, pos, dur);
     }
 
+    // ---- SmartTube's text format, made up
+    static String stRecord(String num, String title, String id, long pos, long dur) {
+        String[] f = new String[23];
+        java.util.Arrays.fill(f, "null");
+        f[0] = num; f[2] = title; f[3] = id; f[6] = "UCtestchannel0000000000";
+        f[7] = "https://i.ytimg.com/vi/" + id + "/hqdefault.jpg"; f[14] = "Test Channel \u2022 1K views \u2022 1 day ago"; f[17] = title; f[19] = "28:14";
+        return String.join("&vi;", f) + "&sf;" + pos + "&sf;" + dur + "&sf;1.0";
+    }
+
+    static byte[] wuLibrary(String json1, String json2) {
+        ByteArrayOutputStream f = new ByteArrayOutputStream();
+        byte[][] es = {
+            entry("library_00000000-0000-0000-0000-000000000001", stringValue(json1)),
+            entry("library_00000000-0000-0000-0000-000000000002", stringValue(json2)),
+            entry("dirty_items_00000000-0000-0000-0000-000000000001", stringValue("[{\"imdbId\":\"tt0000099\",\"name\":\"Ignored\",\"lastWatchedAt\":1796730000,\"timeOffset\":100,\"duration\":1000,\"type\":\"movie\"}]")),
+            entry("server_clock_offset", varintValue(4, 5))};
+        for (byte[] b : es) f.write(b, 0, b.length);
+        return f.toByteArray();
+    }
+
+    static final String SECRET = "https://stream.example.invalid/play?key=FAKEKEY123";
+
     @SuppressWarnings("unchecked")
     public static void main(String[] args) throws Exception {
+        smartTubeAndWuPlay();
+        main2(args);
+    }
+
+    @SuppressWarnings("unchecked")
+    static void smartTubeAndWuPlay() throws Exception {
+        // ---------------- SmartTube
+        long mtime = NOW - 90000;
+        String file = stRecord("1", "Old Video", "AAAAAAAAAAA", 5000, 600000) + "&si;"
+                + stRecord("2", "Finished Video", "BBBBBBBBBBB", 598000, 600000) + "&si;"
+                + stRecord("3", "Test Video Three", "CCCCCCCCCCC", 134766, 1766000) + "&si;"
+                + stRecord("4", "Just Opened", "DDDDDDDDDDD", 0, 600000);
+        List<WatchItem> st = SmartTubeReader.parse(file, mtime);
+        CwKit.eq("smarttube: one candidate, the newest started and unfinished video", 1, st.size());
+        WatchItem sv = st.get(0);
+        CwKit.eq("smarttube: id", "CCCCCCCCCCC", sv.itemId);
+        CwKit.eq("smarttube: title", "Test Video Three", sv.title);
+        CwKit.eq("smarttube: position", 134766L, sv.positionMs);
+        CwKit.eq("smarttube: duration", 1766000L, sv.durationMs);
+        CwKit.eq("smarttube: the file's own date", mtime, sv.lastWatchedMs);
+        CwKit.eq("smarttube: widescreen picture", "https://i.ytimg.com/vi/CCCCCCCCCCC/maxresdefault.jpg", sv.backdropUrl);
+        CwKit.eq("smarttube: fallback picture", "https://i.ytimg.com/vi/CCCCCCCCCCC/hqdefault.jpg", sv.posterUrl);
+        CwKit.check("smarttube: letters when there is nothing to draw", sv.plainArt && "video".equals(sv.type) && "smarttube".equals(sv.app));
+        CwKit.eq("smarttube: nothing started: no card", 0, SmartTubeReader.parse(stRecord("1", "T", "AAAAAAAAAAA", 0, 100), mtime).size());
+        CwKit.eq("smarttube: garbage records are skipped", 1, SmartTubeReader.parse("junk&si;a&sf;b&sf;c&si;" + stRecord("1", "Good", "EEEEEEEEEEE", 1000, 100000), mtime).size());
+        CwKit.eq("smarttube: empty file", 0, SmartTubeReader.parse("", mtime).size());
+        String shifted = stRecord("1", "Shifted", "FFFFFFFFFFF", 1000, 100000).replace("&vi;FFFFFFFFFFF&vi;", "&vi;x&vi;FFFFFFFFFFF&vi;");
+        CwKit.eq("smarttube: the video id is found even if a field has moved", "FFFFFFFFFFF", SmartTubeReader.parse(shifted, mtime).get(0).itemId);
+        CwKit.eq("smarttube: title \"null\" is skipped", 0, SmartTubeReader.parse(stRecord("1", "null", "AAAAAAAAAAA", 1000, 100000), mtime).size());
+        // the newest file of several accounts is used; its name is never kept
+        File sd = Files.createTempDirectory("st").toFile();
+        File older = new File(sd, "acct-one" + SmartTubeReader.SUFFIX), newer = new File(sd, "acct-two" + SmartTubeReader.SUFFIX);
+        Files.write(older.toPath(), stRecord("1", "From Older", "AAAAAAAAAAA", 60000, 1000000).getBytes(StandardCharsets.UTF_8));
+        Files.write(newer.toPath(), stRecord("1", "From Newer", "BBBBBBBBBBB", 60000, 1000000).getBytes(StandardCharsets.UTF_8));
+        Files.write(new File(sd, "other_file").toPath(), "x".getBytes());
+        older.setLastModified(NOW - 9000000L); newer.setLastModified(NOW - 90000L);
+        List<WatchItem> sd1 = SmartTubeReader.readDir(sd);
+        CwKit.eq("smarttube: the most recently modified account file is read", "From Newer", sd1.get(0).title);
+        CwKit.eq("smarttube: its date is the file's", NOW - 90000L, sd1.get(0).lastWatchedMs);
+        CwKit.check("smarttube: nothing about the file name in the item", !sd1.get(0).launch.toString().contains("acct") && !sd1.get(0).toString().contains("acct"));
+        CwKit.eq("smarttube: no folder or no file: nothing", 0, SmartTubeReader.readDir(new File(sd, "none")).size());
+
+        // ---------------- WuPlay
+        String lib1 = "[{\"imdbId\":\"tt0000031\",\"type\":\"movie\",\"name\":\"Test Film Thirty-One\",\"poster\":\"https://image.example.invalid/p31.jpg\","
+                + "\"timeOffset\":1200,\"duration\":6000,\"lastWatchedAt\":1796727600,\"updatedAt\":1796727700,"
+                + "\"lastStream\":{\"url\":\"" + SECRET + "\",\"name\":\"s\"},\"lastStreamKey\":\"" + SECRET + "\"},"
+                + "{\"imdbId\":\"tt0000032\",\"type\":\"series\",\"name\":\"Test Show Thirty-Two\",\"season\":2,\"episode\":4,"
+                + "\"timeOffset\":300,\"duration\":2400,\"lastWatchedAt\":1796724000,\"poster\":\"http://image.example.invalid/p32.jpg\",\"lastStream\":{\"url\":\"" + SECRET + "\"}},"
+                + "{\"imdbId\":\"tt0000033\",\"type\":\"series\",\"name\":\"By Video Id\",\"videoId\":\"tt0000033:1:7\",\"timeOffset\":300,\"duration\":2400,\"lastWatchedAt\":1796720000},"
+                + "{\"imdbId\":\"tt0000034\",\"type\":\"series\",\"name\":\"No Episode Info\",\"timeOffset\":300,\"duration\":2400,\"lastWatchedAt\":1796710000},"
+                + "{\"imdbId\":\"tt0000035\",\"type\":\"movie\",\"name\":\"\",\"timeOffset\":300,\"duration\":2400,\"lastWatchedAt\":1796710000},"
+                + "{\"imdbId\":\"tt0000036\",\"type\":\"movie\",\"name\":\"Never Watched\",\"timeOffset\":0,\"duration\":2400,\"lastWatchedAt\":0}]";
+        String lib2 = "[{\"imdbId\":\"tt0000031\",\"type\":\"movie\",\"name\":\"Test Film Thirty-One\",\"timeOffset\":3000,\"duration\":6000,\"lastWatchedAt\":1796729000}]";
+        List<WatchItem> wu = WuPlayReader.parse(wuLibrary(lib1, lib2));
+        Map<String, WatchItem> w = by(wu);
+        CwKit.eq("wuplay: titles from every profile, one each, empty/never watched/ignored keys left out", 4, wu.size());
+        CwKit.eq("wuplay: the profile that watched it last decides", 3000000L, w.get("tt0000031").positionMs);
+        CwKit.eq("wuplay: seconds become milliseconds (time)", 1796729000000L, w.get("tt0000031").lastWatchedMs);
+        CwKit.eq("wuplay: seconds become milliseconds (length)", 6000000L, w.get("tt0000031").durationMs);
+        CwKit.eq("wuplay: series by season and episode", "tt0000032:2:4", w.get("tt0000032").videoId);
+        CwKit.eq("wuplay: ... season", 2, w.get("tt0000032").season);
+        CwKit.eq("wuplay: series by video id", 7, w.get("tt0000033").episode);
+        CwKit.eq("wuplay: series with neither: treated as the title", "tt0000034", w.get("tt0000034").videoId);
+        CwKit.check("wuplay: an http poster is dropped", w.get("tt0000032").posterUrl == null);
+        CwKit.eq("wuplay: background by IMDb id", "https://images.metahub.space/background/medium/tt0000031/img", w.get("tt0000031").backdropUrl);
+        CwKit.check("wuplay: ignored key not read", !w.containsKey("tt0000099"));
+        CwKit.check("wuplay: finished at 95%", w.get("tt0000031").finishAt == 0.95);
+        StringBuilder all = new StringBuilder();
+        for (WatchItem x : wu) all.append(x.launch).append(x.title).append(x.posterUrl).append(x.backdropUrl).append(x.logoUrl).append(x.videoId).append(x.episodeTitle).append(x.art);
+        CwKit.check("wuplay: the stream address and key are in no field of any item", !all.toString().contains("FAKEKEY") && !all.toString().contains("stream.example"));
+
+        // the whole run: the secret reaches no card, no index, no log line, no status, no saved record
+        File dir = Files.createTempDirectory("cwwu").toFile();
+        CwRowTest.FakeStore store = new CwRowTest.FakeStore();
+        Runner.Env env = CwRunnerTest.env(dir, "<map><string name=\"cw_app_stremio\">0</string></map>", false, store);
+        env.wuplayLibrary = new File(dir, "library.pb");
+        Files.write(env.wuplayLibrary.toPath(), wuLibrary(lib1, lib2));
+        env.smartTubeDir = sd;
+        CwRunnerTest.FakeArt art = new CwRunnerTest.FakeArt();
+        art.provisional = false;
+        env.art = art;
+        env.available = new HashSet<String>(Arrays.asList("stremio", "wuplay", "smarttube"));
+        Runner.Outcome o = Runner.run(env);
+        Map<String, Object> idx = Json.map(Json.map(Json.parse(CwRunnerTest.read(new File(env.cwDir, "cards.json")))).get("cards"));
+        CwKit.eq("run: SmartTube's video (newest file date is old, so last) and two WuPlay titles", 3, idx.size());
+        CwKit.check("run: WuPlay's two newest are cards", idx.containsKey(WatchItem.cardId("wuplay", "tt0000031")) && idx.containsKey(WatchItem.cardId("wuplay", "tt0000032")));
+        StringBuilder seen = new StringBuilder(CwRunnerTest.read(new File(env.cwDir, "cards.json"))).append(o.line()).append(CwRunnerTest.read(new File(env.cwDir, "status")));
+        for (Store.Record r : store.ours.values()) seen.append(new String(r.data, StandardCharsets.ISO_8859_1));
+        CwKit.check("run: the stream address and key appear nowhere (cards, index, log line, status)", !seen.toString().contains("FAKEKEY") && !seen.toString().contains("stream.example"));
+        CwKit.check("run: the account name appears nowhere", !seen.toString().contains("acct-"));
+        env.available = new HashSet<String>(Arrays.asList("stremio"));
+        Runner.run(env);
+        idx = Json.map(Json.map(Json.parse(CwRunnerTest.read(new File(env.cwDir, "cards.json")))).get("cards"));
+        CwKit.eq("run: SmartTube and WuPlay not available: no cards", 0, idx.size());
+        env.available = null;
+        Files.write(env.prefs.toPath(), "<map><string name=\"cw_app_stremio\">0</string><string name=\"cw_app_wuplay\">0</string></map>".getBytes(StandardCharsets.UTF_8));
+        Runner.run(env);
+        idx = Json.map(Json.map(Json.parse(CwRunnerTest.read(new File(env.cwDir, "cards.json")))).get("cards"));
+        CwKit.check("run: WuPlay's switch off: only SmartTube's card", idx.size() == 1 && idx.containsKey(WatchItem.cardId("smarttube", "BBBBBBBBBBB")));
+        Files.write(env.prefs.toPath(), "<map><string name=\"cw_app_stremio\">0</string><string name=\"cw_app_smarttube\">0</string></map>".getBytes(StandardCharsets.UTF_8));
+        Runner.run(env);
+        idx = Json.map(Json.map(Json.parse(CwRunnerTest.read(new File(env.cwDir, "cards.json")))).get("cards"));
+        CwKit.check("run: SmartTube's switch off: no SmartTube card", !idx.containsKey(WatchItem.cardId("smarttube", "BBBBBBBBBBB")) && idx.size() == 3);
+    }
+
+    @SuppressWarnings("unchecked")
+    public static void main2(String[] args) throws Exception {
         // ---------------- Nuvio: the DataStore file
         List<WatchItem> nv = NuvioReader.parse(dataStore(CwKit.text("nuvio_watch_progress.json")));
         Map<String, WatchItem> n = by(nv);
