@@ -44,6 +44,47 @@ final class AndroidSignal implements Engine.Signal {
         return false;
     }
 
+    /**
+     * The same two questions the script asks: is the screen on (the app's own note of it, else the
+     * system), and is the home screen the resumed app. Asked just before a write.
+     */
+    @Override
+    public boolean homeInFront() {
+        try {
+            String screen = null;
+            try (java.io.BufferedReader r = new java.io.BufferedReader(new java.io.FileReader(Main.APP + "/files/update/screen"))) {
+                screen = r.readLine();
+            } catch (java.io.IOException e) {
+                screen = null;
+            }
+            if ("off".equals(screen)) return false;
+            if (!"on".equals(screen)) {
+                String power = firstLine(shell("dumpsys power"), "mWakefulness=");
+                if (power == null || !power.contains("Awake")) return false;
+            }
+            String top = firstLine(shell("dumpsys activity activities"), "ResumedActivity");
+            return top != null && top.contains(HOME);
+        } catch (Throwable t) {
+            return false;   // can't tell: don't hold the run for it (the script's own check came first)
+        }
+    }
+
+    private static String shell(String cmd) throws Exception {
+        Process p = new ProcessBuilder("sh", "-c", cmd).redirectErrorStream(true).start();
+        StringBuilder sb = new StringBuilder();
+        try (java.io.BufferedReader r = new java.io.BufferedReader(new java.io.InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8))) {
+            String l;
+            while ((l = r.readLine()) != null) sb.append(l).append('\n');
+        }
+        p.waitFor();
+        return sb.toString();
+    }
+
+    private static String firstLine(String text, String contains) {
+        for (String l : text.split("\n")) if (l.contains(contains)) return l;
+        return null;
+    }
+
     @Override
     public void send() throws Exception {
         Intent i = new Intent(ACTION);

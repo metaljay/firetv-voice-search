@@ -25,6 +25,11 @@ public final class Engine {
     public interface Signal {
         boolean receiverPresent();
         void send() throws Exception;
+        /**
+         * Is Amazon's home screen on the screen right now? Asked just before writing, because the
+         * downloads that come before it take time. Default: no.
+         */
+        default boolean homeInFront() { return false; }
     }
 
     /** A title's episode list, from the catalogue (network). */
@@ -35,6 +40,7 @@ public final class Engine {
     public static final String PAUSED = "paused";    // Amazon's setup isn't what we built for: nothing written
     public static final String WAITING = "waiting";  // the row isn't saved at the moment
     public static final String ERROR = "error";
+    public static final String HELD = "held";        // the home screen came to the front while we worked: nothing written, try again soon
 
     public static final class Result {
         public final String state;
@@ -92,9 +98,23 @@ public final class Engine {
         try {
             // The columns are checked before the row is read: a renamed column would make the read itself fail
             Map<String, List<String>> schema = store.schema();
-            List<Store.Record> rows = SetupCheck.schemaProblem(schema) == null ? store.continueRows() : Collections.<Store.Record>emptyList();
+            boolean schemaOk = SetupCheck.schemaProblem(schema) == null;
+            List<Store.Record> rows = schemaOk ? store.continueRows() : Collections.<Store.Record>emptyList();
+            if (schemaOk && rows.isEmpty()) {
+                // A run that died between taking the tag out and putting it back leaves the row without
+                // its tag, so it would look missing for good. If exactly one saved channel is the
+                // Continue watching row, put its tag back and carry on with it.
+                Store.Record orphan = untaggedRow(store);
+                if (orphan != null) {
+                    store.retag(orphan.id);
+                    rows = Collections.singletonList(orphan);
+                }
+            }
             SetupCheck.Result chk = SetupCheck.check(schema, rows, signal.receiverPresent());
             if (chk.rowMissing) {
+                // Nothing of ours to show (the master switch is off, or nothing was watched): there is
+                // nothing to put back, so don't prompt Amazon at all.
+                if (picks.isEmpty()) return new Result(SAME, chk.reason, Collections.<Card>emptyList());
                 // Amazon is about to download the row again. A signal while the home screen is in the
                 // background prompts that; our cards go in on the next run.
                 signal.send();
@@ -103,6 +123,7 @@ public final class Engine {
             if (!chk.ok) return new Result(PAUSED, chk.reason, Collections.<Card>emptyList());
 
             Store.Record row = chk.rowRecord;
+            byte[] rowBefore = row.data;   // what the new row is built from; the write checks it is still so
             List<Card> cards = new ArrayList<Card>();
             Set<String> seen = new HashSet<String>();
             for (WatchItem it : picks) {
@@ -128,7 +149,9 @@ public final class Engine {
             for (Long h : have) if (!wantIds.contains(h)) delete.add(h);
 
             byte[] rowData = Smile.encode(RowWriter.withRefs(chk.row, wantRefs));
-            store.write(upserts, row.id, rowData, delete);
+            // The downloads before this took time: if the home screen has come to the front since, leave it
+            if (signal.homeInFront()) return new Result(HELD, "the home screen came to the front", Collections.<Card>emptyList());
+            store.write(upserts, row.id, rowBefore, rowData, delete);
 
             store.untag(row.id);
             try {
@@ -140,6 +163,26 @@ public final class Engine {
         } catch (Exception e) {
             return new Result(ERROR, e.getClass().getSimpleName() + ": " + e.getMessage(), Collections.<Card>emptyList());
         }
+    }
+
+    /** The one saved channel that is our row but has lost its tag, or null (none, or not exactly one). */
+    @SuppressWarnings("unchecked")
+    private static Store.Record untaggedRow(Store store) throws Exception {
+        Store.Record found = null;
+        for (Store.Record r : store.channelRows()) {
+            try {
+                Object o = Smile.decode(r.data);
+                if (!(o instanceof Map)) continue;
+                Object ch = ((Map<String, Object>) o).get("csChannel");
+                boolean isCw = ch instanceof Map && "true".equals(String.valueOf(((Map<String, Object>) ch).get("isContinueWatchingRow")));
+                if (!isCw) continue;
+                if (found != null) return null;
+                found = r;
+            } catch (RuntimeException e) {
+                // some other channel we can't read: not ours
+            }
+        }
+        return found;
     }
 
     private static Store.Record record(Ids ids, Store.Record row, String ref, String type, Map<String, Object> obj, long now) {

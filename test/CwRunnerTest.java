@@ -158,7 +158,8 @@ public class CwRunnerTest {
             public Map<String, List<String>> schema() { return renamed.schema(); }
             public List<Store.Record> continueRows() { throw new IllegalStateException("no such column: c.locale"); }
             public List<Long> ourRecordIds() { throw new IllegalStateException("nothing may be read"); }
-            public void write(List<Store.Record> u, long r, byte[] d, List<Long> del) { throw new IllegalStateException("nothing may be written"); }
+            public List<Store.Record> channelRows() { throw new IllegalStateException("nothing may be read"); }
+            public void write(List<Store.Record> u, long r, byte[] x, byte[] d, List<Long> del) { throw new IllegalStateException("nothing may be written"); }
             public void untag(long r) { throw new IllegalStateException("nothing may be written"); }
             public void retag(long r) { throw new IllegalStateException("nothing may be written"); }
         };
@@ -268,6 +269,63 @@ public class CwRunnerTest {
         Runner.Outcome o13 = Runner.run(e13);
         CwKit.eq("pictures: nothing drawn, downloads failed: the retry is reported", 120L, o13.artSeconds);
         CwKit.check("pictures: ... and remembered in art.json", new File(e13.cwDir, "art.json").exists());
+
+        // a picture that runs the helper out of memory: the card is kept, without a new picture
+        File d14 = tmp();
+        Runner.Env e14 = env(d14, null, false, new CwRowTest.FakeStore());
+        e14.art = new Art.Maker() {
+            public Art.Made make(WatchItem it, boolean retry) { throw new OutOfMemoryError("a very tall picture"); }
+            public void tidy(List<WatchItem> picks) { throw new OutOfMemoryError("again"); }
+        };
+        Runner.Outcome o14 = Runner.run(e14);
+        CwKit.check("out of memory while drawing: the run goes on and the three cards are kept", "on".equals(o14.state) && o14.cards == 3 && o14.wrote);
+
+        // "clear" takes our cards away whatever the settings say (the add-on's uninstall)
+        File d15 = tmp();
+        CwRowTest.FakeStore st15 = new CwRowTest.FakeStore();
+        Runner.run(env(d15, null, false, st15));
+        CwKit.eq("(setup) cards written", 9, st15.ours.size());
+        Runner.Env e15 = env(d15, null, false, st15);
+        e15.clear = true;
+        Runner.Outcome o15 = Runner.run(e15);
+        CwKit.check("clear: our records are gone, Amazon's row stays", o15.wrote && st15.ours.isEmpty() && st15.rows.size() == 1);
+
+        // master off with the row missing: no prompt to Amazon, no retry loop
+        CwRowTest.FakeStore st16 = new CwRowTest.FakeStore();
+        st16.rows.clear();
+        Runner.Env e16 = env(tmp(), "<map><string name=\"cw_master\">0</string></map>", false, st16);
+        CwRowTest.FakeSignal sg16 = (CwRowTest.FakeSignal) e16.signal;
+        Runner.Outcome o16 = Runner.run(e16);
+        CwKit.check("master off, row missing: no signal, state is off (not waiting)", sg16.sent == 0 && "off".equals(o16.state));
+
+        // the home screen in front just before the write: reported as held
+        CwRowTest.FakeStore st17 = new CwRowTest.FakeStore();
+        Runner.Env e17 = env(tmp(), null, false, st17);
+        ((CwRowTest.FakeSignal) e17.signal).front = true;
+        Runner.Outcome o17 = Runner.run(e17);
+        CwKit.check("home screen in front: state held, nothing written", "held".equals(o17.state) && !o17.wrote && st17.ours.isEmpty());
+
+        // links in the add-on's folder are never followed (the helper runs as root)
+        File d18 = tmp();
+        File secret = new File(d18, "secret.txt");
+        write(secret, "{\"zz\":" + (NOW - 1000) + "}");
+        File dir18 = new File(d18, "cw");
+        dir18.mkdirs();
+        Files.createSymbolicLink(new File(dir18, "removed.json").toPath(), secret.toPath());
+        CwKit.eq("a linked file isn't read", 0, Runner.readRemoved(new File(dir18, "removed.json"), NOW).size());
+        CwKit.check("(control) the same text in a real file is read", Runner.readRemoved(secret, NOW).size() == 1);
+        // writing replaces a link instead of writing through it
+        File target = new File(d18, "target.txt");
+        write(target, "keep");
+        Files.createSymbolicLink(new File(dir18, "status.tmp").toPath(), target.toPath());
+        Runner.writeAtomic(new File(dir18, "status"), "state=on");
+        CwKit.check("a link in the temporary name isn't written through", "keep".equals(read(target)) && "state=on".equals(read(new File(dir18, "status")))
+                && !Files.isSymbolicLink(new File(dir18, "status").toPath()));
+        Files.deleteIfExists(new File(dir18, "status").toPath());
+        Files.createSymbolicLink(new File(dir18, "status").toPath(), target.toPath());
+        Runner.writeAtomic(new File(dir18, "status"), "state=off");
+        CwKit.check("a link in the file's own name is replaced, its target untouched", "keep".equals(read(target)) && "state=off".equals(read(new File(dir18, "status")))
+                && !Files.isSymbolicLink(new File(dir18, "status").toPath()));
 
         CwKit.done("Continue Watching run");
     }

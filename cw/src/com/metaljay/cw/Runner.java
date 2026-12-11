@@ -5,6 +5,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -31,6 +32,7 @@ public final class Runner {
         public Engine.Signal signal;
         public Engine.Ids ids;
         public Art.Maker art;       // draws each card's picture; null: cards keep their web address
+        public boolean clear;       // true: take our cards away whatever the settings say (used when the add-on is removed)
     }
 
     /** What happened, in one line with no titles in it (it goes to the module log). */
@@ -49,7 +51,7 @@ public final class Runner {
     public static Outcome run(Env e) {
         Outcome out = new Outcome();
         Config cfg = Config.parse(readText(e.prefs));
-        boolean master = cfg.master();
+        boolean master = cfg.master() && !e.clear;
 
         Map<String, Long> removed = readRemoved(new File(e.cwDir, "removed.json"), e.now);
         List<WatchItem> items = new ArrayList<WatchItem>();
@@ -80,13 +82,13 @@ public final class Runner {
                     } else if (m != null) {
                         retries.done(key);
                     }
-                } catch (RuntimeException ex) {
-                    w.art = null;   // the card keeps its web address
+                } catch (RuntimeException | OutOfMemoryError ex) {
+                    w.art = null;   // the card keeps its web address (a huge picture must not stop the run)
                 }
             }
             try {
                 e.art.tidy(picks);
-            } catch (RuntimeException ignored) {
+            } catch (RuntimeException | OutOfMemoryError ignored) {
                 // old pictures stay a little longer
             }
             retries.keepOnly(provisional);
@@ -117,6 +119,9 @@ public final class Runner {
         if (Engine.PAUSED.equals(r.state)) {
             out.state = "paused";
             out.reason = r.detail;
+        } else if (Engine.HELD.equals(r.state)) {
+            out.state = "held";
+            out.reason = r.detail;
         } else if (Engine.WAITING.equals(r.state)) {
             out.state = "waiting";
             out.reason = r.detail;
@@ -135,17 +140,19 @@ public final class Runner {
 
     static String readText(File f) {
         try {
-            return f != null && f.isFile() ? new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8) : null;
+            // never through a link: the helper runs as root and the folder belongs to the app
+            return f != null && f.isFile() && !Files.isSymbolicLink(f.toPath()) ? new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8) : null;
         } catch (IOException ex) {
             return null;
         }
     }
 
-    static void writeAtomic(File f, String text) throws IOException {
+    public static void writeAtomic(File f, String text) throws IOException {
         File dir = f.getParentFile();
         if (dir != null && !dir.isDirectory() && !dir.mkdirs()) throw new IOException("no folder");
         File tmp = new File(f.getPath() + ".tmp");
-        Files.write(tmp.toPath(), text.getBytes(StandardCharsets.UTF_8));
+        Files.deleteIfExists(tmp.toPath());   // a link left there would otherwise be written through
+        Files.write(tmp.toPath(), text.getBytes(StandardCharsets.UTF_8), StandardOpenOption.CREATE_NEW);
         Files.move(tmp.toPath(), f.toPath(), StandardCopyOption.REPLACE_EXISTING);
     }
 

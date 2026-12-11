@@ -43,9 +43,20 @@ final class SqlStore implements Store {
 
     @Override
     public List<Record> continueRows() {
-        Cursor c = db.rawQuery("SELECT c._id, c.profileId, c.locale, c.ref, c.type, c.expiration, c.data FROM cache c "
+        // DISTINCT: a doubled tag entry must not make one row look like two
+        return rows("SELECT DISTINCT c._id, c.profileId, c.locale, c.ref, c.type, c.expiration, c.data FROM cache c "
                 + "JOIN cache_tag t ON t.cache_id = c._id WHERE t.tag = ? AND c.type = ?",
                 new String[] {RowWriter.ROW_TAG, RowWriter.TYPE_ROW});
+    }
+
+    @Override
+    public List<Record> channelRows() {
+        return rows("SELECT c._id, c.profileId, c.locale, c.ref, c.type, c.expiration, c.data FROM cache c WHERE c.type = ?",
+                new String[] {RowWriter.TYPE_ROW});
+    }
+
+    private List<Record> rows(String sql, String[] args) {
+        Cursor c = db.rawQuery(sql, args);
         try {
             List<Record> out = new ArrayList<Record>();
             while (c.moveToNext()) {
@@ -67,7 +78,7 @@ final class SqlStore implements Store {
 
     @Override
     public List<Long> ourRecordIds() {
-        Cursor c = db.rawQuery("SELECT _id FROM cache WHERE ref LIKE ?", new String[] {"%" + RowWriter.MARK + "%"});
+        Cursor c = db.rawQuery("SELECT _id FROM cache WHERE instr(ref, ?) > 0", new String[] {RowWriter.MARK});
         try {
             List<Long> out = new ArrayList<Long>();
             while (c.moveToNext()) out.add(Long.valueOf(c.getLong(0)));
@@ -78,9 +89,30 @@ final class SqlStore implements Store {
     }
 
     @Override
-    public void write(List<Record> upserts, long rowId, byte[] rowData, List<Long> deleteIds) {
+    public void write(List<Record> upserts, long rowId, byte[] expectedRowData, byte[] rowData, List<Long> deleteIds) {
         db.beginTransaction();
         try {
+            // Read inside the transaction: the row must still be what the new row was built from
+            Cursor rc = db.rawQuery("SELECT data FROM cache WHERE _id = ?", new String[] {String.valueOf(rowId)});
+            try {
+                if (!rc.moveToFirst() || !java.util.Arrays.equals(rc.getBlob(0), expectedRowData)) {
+                    throw new IllegalStateException("the row changed while it was being updated");
+                }
+            } finally {
+                rc.close();
+            }
+            // Never overwrite a record that isn't ours: the id is a hash and could meet one of Amazon's
+            for (Record r : upserts) {
+                Cursor oc = db.rawQuery("SELECT ref FROM cache WHERE _id = ?", new String[] {String.valueOf(r.id)});
+                try {
+                    if (oc.moveToFirst()) {
+                        String ref = oc.getString(0);
+                        if (ref == null || !ref.contains(RowWriter.MARK)) throw new IllegalStateException("a saved record that isn't ours has the same id");
+                    }
+                } finally {
+                    oc.close();
+                }
+            }
             SQLiteStatement ins = db.compileStatement("INSERT OR REPLACE INTO cache"
                     + "(_id, expiration, profileId, locale, ref, type, data, usedTimestamp) VALUES (?, ?, ?, ?, ?, ?, ?, 0)");
             try {
@@ -106,7 +138,7 @@ final class SqlStore implements Store {
             } finally {
                 upd.close();
             }
-            for (Long id : deleteIds) db.execSQL("DELETE FROM cache WHERE _id = ? AND ref LIKE ?", new Object[] {id, "%" + RowWriter.MARK + "%"});
+            for (Long id : deleteIds) db.execSQL("DELETE FROM cache WHERE _id = ? AND instr(ref, ?) > 0", new Object[] {id, RowWriter.MARK});
             db.setTransactionSuccessful();
         } finally {
             db.endTransaction();
@@ -120,6 +152,7 @@ final class SqlStore implements Store {
 
     @Override
     public void retag(long rowId) {
-        db.execSQL("INSERT INTO cache_tag(cache_id, tag) VALUES (?, ?)", new Object[] {Long.valueOf(rowId), RowWriter.ROW_TAG});
+        db.execSQL("INSERT INTO cache_tag(cache_id, tag) SELECT ?, ? WHERE NOT EXISTS (SELECT 1 FROM cache_tag WHERE cache_id = ? AND tag = ?)",
+                new Object[] {Long.valueOf(rowId), RowWriter.ROW_TAG, Long.valueOf(rowId), RowWriter.ROW_TAG});
     }
 }

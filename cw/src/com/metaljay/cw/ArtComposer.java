@@ -194,7 +194,7 @@ final class ArtComposer implements Art.Maker {
             BitmapFactory.Options o = new BitmapFactory.Options();
             o.inJustDecodeBounds = true;
             BitmapFactory.decodeByteArray(data, 0, data.length, o);
-            o.inSampleSize = Math.max(1, o.outWidth / W);
+            o.inSampleSize = Math.max(1, Math.max(o.outWidth, o.outHeight) / W);   // by the larger side: a very tall picture must not fill the memory
             o.inJustDecodeBounds = false;
             Bitmap b = BitmapFactory.decodeByteArray(data, 0, data.length, o);
             return new Fetched(b, b == null ? Art.FAILED : Art.OK);

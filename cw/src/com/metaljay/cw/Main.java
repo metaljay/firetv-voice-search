@@ -12,6 +12,7 @@ import java.util.Locale;
 /**
  * Entry point of the root helper. The add-on's script runs it only when there is something to do:
  * <pre>CLASSPATH=cw.dex app_process / com.metaljay.cw.Main run</pre>
+ * ("clear" instead of "run" takes our cards away whatever the settings say: the add-on's uninstall uses it.)
  * It does one update and exits, so it costs nothing in between. It prints one line (what happened,
  * and what the run cost); it never prints titles, addresses or logins.
  */
@@ -44,7 +45,7 @@ public final class Main {
         int code = 0;
         long artSeconds = 0;
         String line;
-        if (!"run".equals(cmd)) {
+        if (!"run".equals(cmd) && !"clear".equals(cmd)) {
             System.out.println("cw: unknown command");
             System.exit(2);
             return;
@@ -55,7 +56,10 @@ public final class Main {
             e.prefs = new File(opt(args, "prefs", APP + "/shared_prefs/voice_search.xml"));
             e.stremioCore = new File(opt(args, "core", STREMIO_CORE));
             e.cwDir = new File(opt(args, "cwdir", APP + "/files/cw"));
+            e.clear = "clear".equals(cmd);
             e.now = System.currentTimeMillis();
+            // root works in this folder, which the app owns: never through a link
+            if (java.nio.file.Files.isSymbolicLink(e.cwDir.toPath())) throw new IllegalStateException("working folder is a link");
             e.cwDir.mkdirs();
             e.meta = new Cinemeta(new File(e.cwDir, "next.json"), e.now);
             store = new SqlStore(dbPath);
@@ -65,6 +69,7 @@ public final class Main {
             e.signal = flag(args, "nosignal") ? new Engine.Signal() {
                 @Override public boolean receiverPresent() { return real.receiverPresent(); }
                 @Override public void send() { /* test run: nothing is sent */ }
+                @Override public boolean homeInFront() { return real.homeInFront(); }
             } : real;
             e.ids = new Engine.Ids() {
                 @Override public long id(String profileId, String locale, String ref) {
@@ -130,9 +135,14 @@ public final class Main {
             StructStat dir = Os.stat(new File(db).getParent());
             for (String suffix : new String[] {"", "-wal", "-shm", "-journal"}) {
                 File f = new File(db + suffix);
-                if (!f.exists()) continue;
-                StructStat st = Os.stat(f.getPath());
-                if (st.st_uid != dir.st_uid || st.st_gid != dir.st_gid) Os.chown(f.getPath(), dir.st_uid, dir.st_gid);
+                StructStat st;
+                try {
+                    st = Os.lstat(f.getPath());   // lstat: a link is looked at, not followed
+                } catch (android.system.ErrnoException missing) {
+                    continue;
+                }
+                if (android.system.OsConstants.S_ISLNK(st.st_mode)) continue;
+                if (st.st_uid != dir.st_uid || st.st_gid != dir.st_gid) Os.lchown(f.getPath(), dir.st_uid, dir.st_gid);
             }
         } catch (Throwable ignored) {
             // the script's own check reports it

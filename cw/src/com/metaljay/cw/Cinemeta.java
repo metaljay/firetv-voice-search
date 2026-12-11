@@ -6,7 +6,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
@@ -32,13 +31,7 @@ public final class Cinemeta implements Engine.Meta {
     public Cinemeta(File cacheFile, long now) {
         this.cacheFile = cacheFile;
         this.now = now;
-        String text = null;
-        try {
-            if (cacheFile.isFile()) text = new String(Files.readAllBytes(cacheFile.toPath()), StandardCharsets.UTF_8);
-        } catch (IOException e) {
-            text = null;
-        }
-        this.cache = new NextCache(text);
+        this.cache = new NextCache(Runner.readText(cacheFile));
     }
 
     @Override

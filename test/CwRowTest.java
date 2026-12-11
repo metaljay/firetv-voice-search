@@ -27,6 +27,8 @@ public class CwRowTest {
         boolean tagged = true;
         List<String> log = new ArrayList<String>();
         boolean failWrite;
+        /** Amazon's own records: a write that would land on one of these ids must be refused. */
+        Map<Long, Record> foreign = new LinkedHashMap<Long, Record>();
 
         FakeStore() throws Exception {
             schema.put("cache", new ArrayList<String>(SetupCheck.CACHE_COLUMNS));
@@ -45,10 +47,13 @@ public class CwRowTest {
         }
 
         public Map<String, List<String>> schema() { return schema; }
-        public List<Record> continueRows() { return rows; }
+        public List<Record> continueRows() { return tagged ? rows : new ArrayList<Record>(); }
+        public List<Record> channelRows() { return rows; }
         public List<Long> ourRecordIds() { return new ArrayList<Long>(ours.keySet()); }
-        public void write(List<Record> upserts, long rowId, byte[] rowData, List<Long> deleteIds) {
+        public void write(List<Record> upserts, long rowId, byte[] expectedRowData, byte[] rowData, List<Long> deleteIds) {
             if (failWrite) throw new IllegalStateException("disk full");
+            for (Record r : rows) if (r.id == rowId && !java.util.Arrays.equals(r.data, expectedRowData)) throw new IllegalStateException("the row changed");
+            for (Record r : upserts) if (foreign.containsKey(Long.valueOf(r.id))) throw new IllegalStateException("not ours");
             log.add("write");
             for (Record r : upserts) ours.put(Long.valueOf(r.id), r);
             for (Long d : deleteIds) ours.remove(d);
@@ -59,10 +64,11 @@ public class CwRowTest {
     }
 
     public static class FakeSignal implements Engine.Signal {
-        boolean present = true, fail = false;
+        boolean present = true, fail = false, front = false;
         int sent = 0;
         public boolean receiverPresent() { return present; }
         public void send() throws Exception { if (fail) throw new Exception("no receiver"); sent++; }
+        public boolean homeInFront() { return front; }
     }
 
     public static final Engine.Ids IDS = new Engine.Ids() {
@@ -300,6 +306,67 @@ public class CwRowTest {
         Engine.Result e2 = Engine.run(fs, bad2, IDS, picks(film), NOW);
         CwKit.check("a failed signal: error, and the row is tagged again", Engine.ERROR.equals(e2.state) && fs.tagged
                 && fs.log.contains("retag"));
+
+        // a missing row with nothing to show (master off, or nothing watched): Amazon is not prompted
+        FakeStore goneOff = new FakeStore();
+        goneOff.rows.clear();
+        FakeSignal quiet = new FakeSignal();
+        Engine.Result w2 = Engine.run(goneOff, quiet, IDS, new ArrayList<WatchItem>(), NOW);
+        CwKit.check("row missing, nothing to show: no signal, nothing written", quiet.sent == 0 && goneOff.log.isEmpty() && !Engine.WAITING.equals(w2.state));
+
+        // never overwrite a record that isn't ours: the same id as one of Amazon's
+        FakeStore clash = new FakeStore();
+        Card cc = RowWriter.build(film, NOW);
+        Store.Record theirs = new Store.Record();
+        theirs.id = IDS.id("profile-1", "en-GB", cc.tileRef);
+        theirs.ref = "[reftype=mb/tile,id=amazon-own]";
+        clash.foreign.put(Long.valueOf(theirs.id), theirs);
+        FakeSignal sgc = new FakeSignal();
+        Engine.Result k = Engine.run(clash, sgc, IDS, picks(film), NOW);
+        CwKit.check("an id that is Amazon's: error, nothing written, nothing signalled, row untouched", Engine.ERROR.equals(k.state)
+                && clash.ours.isEmpty() && sgc.sent == 0 && CwKit.same(clash.rows.get(0).data, CwKit.fixture("row.smile")));
+
+        // the row is checked again when writing: if Amazon changed it meanwhile, nothing is written
+        FakeStore moving = new FakeStore();
+        FakeSignal sgm = new FakeSignal() {
+            public boolean homeInFront() { moving.rows.get(0).data = new byte[] {1, 2, 3}; return false; }   // changes just before the write
+        };
+        Engine.Result mv = Engine.run(moving, sgm, IDS, picks(film), NOW);
+        CwKit.check("row changed under us: error, nothing saved", Engine.ERROR.equals(mv.state) && moving.ours.isEmpty() && sgm.sent == 0);
+
+        // the home screen came to the front while the downloads ran: nothing written
+        FakeStore front = new FakeStore();
+        FakeSignal sgf = new FakeSignal();
+        sgf.front = true;
+        Engine.Result fr = Engine.run(front, sgf, IDS, picks(film), NOW);
+        CwKit.check("home screen in front before writing: held, nothing written or signalled", Engine.HELD.equals(fr.state)
+                && front.log.isEmpty() && sgf.sent == 0);
+        sgf.front = false;
+        CwKit.eq("... and it writes once the home screen is away", Engine.OK, Engine.run(front, sgf, IDS, picks(film), NOW).state);
+        FakeStore frontSame = new FakeStore();
+        FakeSignal sgs = new FakeSignal();
+        Engine.run(frontSame, sgs, IDS, picks(film), NOW);
+        sgs.front = true;
+        CwKit.eq("... but an unchanged row is simply 'same', home screen or not", Engine.SAME, Engine.run(frontSame, sgs, IDS, picks(film), NOW).state);
+
+        // a run that died between untag and retag: the row has no tag, so it is found and tagged again
+        FakeStore lost = new FakeStore();
+        lost.tagged = false;
+        Engine.Result lr = Engine.run(lost, new FakeSignal(), IDS, picks(film), NOW);
+        CwKit.check("row found without its tag: tagged again and written", Engine.OK.equals(lr.state) && lost.tagged
+                && lost.log.get(0).equals("retag"));
+        FakeStore lostTwo = new FakeStore();
+        lostTwo.tagged = false;
+        lostTwo.addRow();
+        Engine.Result lr2 = Engine.run(lostTwo, new FakeSignal(), IDS, picks(film), NOW);
+        CwKit.check("two untagged candidates: not guessed, waits as missing", Engine.WAITING.equals(lr2.state) && !lostTwo.tagged);
+        FakeStore otherChannel = new FakeStore();
+        otherChannel.tagged = false;
+        Map<String, Object> notCw = (Map<String, Object>) Smile.decode(CwKit.fixture("row.smile"));
+        ((Map<String, Object>) notCw.get("csChannel")).put("isContinueWatchingRow", "false");
+        otherChannel.rows.get(0).data = Smile.encode(notCw);
+        CwKit.check("an untagged channel that isn't Continue watching: left alone", Engine.WAITING.equals(Engine.run(otherChannel, new FakeSignal(), IDS, picks(film), NOW).state)
+                && otherChannel.log.isEmpty());
 
         CwKit.done("row writer, setup check and update sequence");
     }
