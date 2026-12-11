@@ -44,10 +44,16 @@ public final class TiviMateReader {
     /**
      * May the database be opened? Only if its two journal files already exist (TiviMate has it open).
      * Opening a write-ahead database without them would make root create them, with the wrong owner
-     * and label, in another app's folder; so then TiviMate is skipped for this run.
+     * and label, in another app's folder; so then TiviMate is skipped for this run. Any of the three
+     * being a link is refused too: SQLite writes its lock data into -shm even when reading, and root
+     * must never write through a link into some other file.
      */
     public static boolean canOpen(java.io.File db) {
-        return db.isFile() && new java.io.File(db.getPath() + "-wal").isFile() && new java.io.File(db.getPath() + "-shm").isFile();
+        java.io.File[] fs = { db, new java.io.File(db.getPath() + "-wal"), new java.io.File(db.getPath() + "-shm") };
+        for (java.io.File f : fs) {
+            if (java.nio.file.Files.isSymbolicLink(f.toPath()) || !f.isFile()) return false;
+        }
+        return true;
     }
 
     /** Is this one of the fixed statements? The Android side refuses everything else. */

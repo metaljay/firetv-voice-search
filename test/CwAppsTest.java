@@ -330,6 +330,15 @@ public class CwAppsTest {
         CwKit.check("tivimate: only the -wal file: not opened", !TiviMateReader.canOpen(tdb0));
         Files.write(new File(td, "TvPlayer.db-shm").toPath(), new byte[] {1});
         CwKit.check("tivimate: both journal files there: opened", TiviMateReader.canOpen(tdb0));
+        for (String sfx : new String[] {"", "-wal", "-shm"}) {
+            File real = new File(td, "TvPlayer.db" + sfx), keep = new File(td, "keep" + sfx);
+            Files.move(real.toPath(), keep.toPath());
+            Files.createSymbolicLink(real.toPath(), keep.toPath());
+            CwKit.check("tivimate: TvPlayer.db" + sfx + " is a link: not opened", !TiviMateReader.canOpen(tdb0));
+            Files.delete(real.toPath());
+            Files.move(keep.toPath(), real.toPath());
+        }
+        CwKit.check("tivimate: links put back: opened again", TiviMateReader.canOpen(tdb0));
 
         FakeDb db = new FakeDb();
         db.channels.add(channel(1, "Test Channel 1", null, "http://logo.example.invalid/1.png", Long.valueOf(NOW - 5 * H), Long.valueOf(1), Long.valueOf(0), null));
