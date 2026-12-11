@@ -54,13 +54,21 @@ final class ContinueWatching {
         prefs(c).edit().putString("cw_mode", mode).commit();
     }
 
-    static boolean appOn(Context c, String app) {
-        return !"0".equals(prefs(c).getString("cw_app_" + app, null));
-    }
+    private static final String KEY_MIGRATED = "settings_v28";
 
-    static void setAppOn(Context c, String app, boolean on) {
-        prefs(c).edit().putString("cw_app_" + app, on ? "1" : "0").commit();
-        requestUpdate(c, "switch");
+    /**
+     * 2.8's one-screen settings has no per-app switches, so an "off" saved by an earlier test build
+     * would hide that app's cards for good. The first time this runs it removes them (the helper reads
+     * a missing value as on) and, if it removed any, asks for the row to be redrawn. Safe to call often.
+     */
+    static void migrate(Context c) {
+        SharedPreferences p = prefs(c);
+        if ("1".equals(p.getString(KEY_MIGRATED, null))) return;
+        SharedPreferences.Editor e = p.edit();
+        java.util.List<String> stale = SettingsModel.staleAppOffKeys(p.getAll());
+        for (String key : stale) e.remove(key);
+        e.putString(KEY_MIGRATED, "1").commit();
+        if (!stale.isEmpty() && masterOn(c)) requestUpdate(c, "switch");
     }
 
     /**

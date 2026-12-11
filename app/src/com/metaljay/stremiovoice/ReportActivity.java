@@ -34,7 +34,7 @@ import java.util.Locale;
 import io.nayuki.qrcodegen.QrCode;
 
 /**
- * "Send a problem report": says plainly what a report holds, then shows a QR code that opens it on
+ * "Help" (the settings link): says plainly what a report holds, then shows a QR code that opens it on
  * a phone as a new issue on this project's GitHub page, for the person to check and submit with
  * their own account. ReportSender is asked first, so an automatic sender can be added later
  * without changing this screen. The explanation text is fixed wording agreed with the owner.
@@ -45,10 +45,10 @@ public class ReportActivity extends Activity {
     private static final int QR_URL_MAX = 1400; // a QR code can't carry much more than this and still scan from a sofa
     private static final int LOG_LINES = 1500;
 
-    static final String EXPLANATION = "Scan this with your phone to post the report on GitHub. It includes your stick model, "
-            + "Fire OS version, language, app version, which supported apps are installed, and Voice Search's recent log, "
-            + "including what was said to the remote. Nothing that identifies you or this stick. "
-            + "You can read it on your phone and change it before you post it.";
+    static final String EXPLANATION = "Something not working? Scan a code with your phone to post a report on GitHub. "
+            + "It has your stick model, Fire OS and app versions, language, which supported apps are installed, "
+            + "and Voice Search's recent log, including what was said to the remote. "
+            + "Nothing that identifies you or this stick. You can read and change it before you post.";
 
     private LinearLayout content;
     private EditText note;
@@ -73,7 +73,7 @@ public class ReportActivity extends Activity {
 
     private void reset() {
         content.removeAllViews();
-        TextView title = text("Send a problem report", 34, Color.WHITE);
+        TextView title = text("Help", 34, Color.WHITE);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         content.addView(title);
     }
@@ -84,7 +84,7 @@ public class ReportActivity extends Activity {
         what.setPadding(0, dp(10), 0, dp(14));
         content.addView(what);
 
-        TextView label = text("What went wrong? (optional, a few words is plenty)", 17, ChooserActivity.GREY);
+        TextView label = text("What went wrong? (optional)", 17, ChooserActivity.GREY);
         content.addView(label);
         note = new EditText(this);
         note.setSingleLine(true);
@@ -170,7 +170,7 @@ public class ReportActivity extends Activity {
         h.setTypeface(Typeface.DEFAULT_BOLD);
         side.addView(h);
         TextView how = text(qr != null
-                ? "Point your phone's camera at the code. GitHub opens a new issue with the report filled in (shortened to fit); sign in to your own GitHub account, check it, then tap Submit new issue."
+                ? "Point your phone's camera at the code. GitHub opens a new issue with the report filled in (shortened to fit). Sign in to your own GitHub account, check it, then tap Submit new issue."
                 : "Open the address below on your phone and describe what went wrong.", 18, ChooserActivity.GREY);
         how.setPadding(0, dp(8), 0, dp(8));
         side.addView(how);
@@ -240,7 +240,6 @@ public class ReportActivity extends Activity {
                 "Android", Build.VERSION.RELEASE,
                 "Language", Locale.getDefault().toLanguageTag(),
                 "Default app", def == null ? "none" : def.name,
-                "Say the app's name", ChooserActivity.appNamesEnabled(c) ? "on" : "off",
                 "Supported apps installed", installed.isEmpty() ? "none" : join(installed),
                 "debug.alm.enable", getprop("debug.alm.enable"));
         String[] secrets = {

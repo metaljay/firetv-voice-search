@@ -11,26 +11,30 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
 import java.io.IOException;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 
 /**
- * The Voice Search settings screen: choose which app the voice button
- * searches in. Opened from the small "Voice Search" tile app (Amazon's home
- * screen hides system apps such as this one) or by saying "Voice Search
- * settings". The choice is saved at once and read on every
- * search, so nothing needs restarting. Also holds the small helpers the
- * service uses to read that choice.
+ * The Voice Search settings screen, all on one screen: a tile for each app (the voice button
+ * searches in the picked one), one Continue Watching On/Off button and four small links (Updates,
+ * Help, Support, Remove), plus an "Update ready" button when an update is waiting. Opened from the
+ * small "Voice Search" tile app (Amazon's home screen hides system apps such as this one) or by
+ * saying "Voice Search settings". A pick is saved at once and read on every search, so nothing
+ * needs restarting. Also holds the small helpers the service uses to read that choice.
+ * Which tiles show and which is picked is decided in {@link SettingsModel}.
  */
 public class ChooserActivity extends Activity {
 
@@ -40,10 +44,8 @@ public class ChooserActivity extends Activity {
     // when nothing is saved or the saved app is gone). The add-on's script reads this, not
     // "target", to switch the TiviMate helper on and off. "none" when no supported app is installed.
     private static final String KEY_ACTIVE_TARGET = "active_target";
-    // Whether saying "on <app>" picks the app (default on). Off: the name is dropped and the default is used.
-    private static final String KEY_APP_NAMES = "app_names";
-
     // TiviMate only: get it ready while the user talks. "idle" (default) or "always", see TiviMatePrewarm.
+    // Not on the screen any more (2.8); a saved "always" is kept and still honoured.
     static final String KEY_TIVIMATE_PREWARM = "tivimate_prewarm";
 
     static final int BACKGROUND = 0xFF0B0F1A;
@@ -51,11 +53,15 @@ public class ChooserActivity extends Activity {
     static final int ACCENT = 0xFF00CAFF;
     static final int GREY = 0xFFA9B4C8;
 
-    private LinearLayout rows;
-    private TextView saved;
-    private TextView intro;
-    private TextView updateNote;
-    private View done;
+    // The screen
+    private LinearLayout tileBox;
+    private View updateReady;
+    private TextView note;
+    private TextView cwValue;
+    private TextView cwDetail;
+    private final java.util.Map<String, TileView> tileViews = new java.util.LinkedHashMap<>();
+    /** Which view had the focus when the screen was left (a tile's app id, "cw" or a link), to put it back. */
+    private String focusKey;
 
     // ----- helpers shared with the service -----
 
@@ -68,21 +74,9 @@ public class ChooserActivity extends Activity {
         publishActiveTarget(context);
     }
 
-    static boolean appNamesEnabled(Context context) {
-        return context.getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(KEY_APP_NAMES, true);
-    }
-
-    static void setAppNamesEnabled(Context context, boolean on) {
-        context.getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean(KEY_APP_NAMES, on).commit();
-    }
-
     static String tivimatePrewarm(Context context) {
         return TiviMatePrewarm.normalise(
                 context.getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_TIVIMATE_PREWARM, null));
-    }
-
-    static void setTivimatePrewarm(Context context, String mode) {
-        context.getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(KEY_TIVIMATE_PREWARM, mode).commit();
     }
 
     /** Writes the app the next search would use, for the add-on's script. Call when it may have changed. */
@@ -125,6 +119,72 @@ public class ChooserActivity extends Activity {
 
     // ----- the screen -----
 
+    private static final int PANEL = 0xFF22304A; // a focused tile
+    private static final int PICKED = 0xFF16304A; // the picked tile
+    private static final int ORANGE = 0xFFFFB84D;
+
+    /** One app tile: its icon and name, painted as picked and/or focused. */
+    private final class TileView {
+        final Targets.Target target;
+        final LinearLayout view;
+        final GradientDrawable bg = new GradientDrawable();
+        final TextView name;
+        boolean picked;
+        boolean focused;
+
+        TileView(Targets.Target t, boolean picked) {
+            target = t;
+            this.picked = picked;
+            view = new LinearLayout(ChooserActivity.this);
+            view.setOrientation(LinearLayout.VERTICAL);
+            view.setGravity(Gravity.CENTER);
+            view.setPadding(dp(10), dp(10), dp(10), dp(10));
+            view.setBackground(bg);
+            bg.setCornerRadius(dp(18));
+            view.setFocusable(true);
+            view.setTag(t.id);
+
+            ImageView icon = new ImageView(ChooserActivity.this);
+            icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            Drawable d = iconOf(t);
+            if (d != null) icon.setImageDrawable(d);
+            view.addView(icon, new LinearLayout.LayoutParams(dp(TILE_ICON), dp(TILE_ICON)));
+
+            name = text(label(t), 21, Color.WHITE);
+            name.setGravity(Gravity.CENTER);
+            name.setSingleLine(true);
+            name.setPadding(0, dp(6), 0, 0);
+            view.addView(name);
+            paint();
+        }
+
+        void paint() {
+            bg.setColor(focused ? PANEL : picked ? PICKED : CARD);
+            // Focus is the thick white edge; the picked tile keeps a blue edge and a tick when not focused.
+            bg.setStroke(focused ? dp(5) : picked ? dp(3) : 0, focused ? Color.WHITE : ACCENT);
+            name.setText((picked ? "✓ " : "") + label(target));
+            name.setTextColor(picked ? ACCENT : Color.WHITE);
+            name.setTypeface(picked ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+        }
+    }
+
+    private static final int TILE_ICON = 72;
+    private static final int TILE_W = 232;
+    private static final int TILE_H = 140;
+
+    /** The tile's name: Amazon's own search is just "Amazon". */
+    private static String label(Targets.Target t) {
+        return t == Targets.AMAZON ? "Amazon" : t.name;
+    }
+
+    private Drawable iconOf(Targets.Target t) {
+        try {
+            return getPackageManager().getApplicationIcon(t.packageName);
+        } catch (PackageManager.NameNotFoundException | RuntimeException e) {
+            return null;
+        }
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -132,65 +192,98 @@ public class ChooserActivity extends Activity {
         // only, "b" (default) = also a check each minute. Set with: am start -n .../.ChooserActivity --es cw_mode a
         String mode = getIntent() == null ? null : getIntent().getStringExtra("cw_mode");
         if ("a".equals(mode) || "b".equals(mode)) ContinueWatching.setMode(this, mode);
+        ContinueWatching.migrate(this); // 2.8: clears the old per-app "off" switches, once
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
+        root.setGravity(Gravity.CENTER_HORIZONTAL);
         root.setBackgroundColor(BACKGROUND);
-        // Everything fits on one 1080p screen. 32dp top and bottom keeps it inside a TV's overscan edge.
-        root.setPadding(dp(72), dp(30), dp(72), dp(30));
+        // Everything fits on one 1080p screen. The padding keeps it inside a TV's overscan edge.
+        root.setPadding(dp(72), dp(36), dp(72), dp(30));
 
-        // Header: the title on the left, the small Support button in the top-right corner.
+        // One centred column, so the title, the tiles, the button and the links line up.
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        int wide = getResources().getDisplayMetrics().widthPixels - dp(144);
+        root.addView(col, new LinearLayout.LayoutParams(Math.min(dp(3 * TILE_W + 6 * 16), wide),
+                LinearLayout.LayoutParams.MATCH_PARENT));
+
+        // Header: the title, and "Update ready" at the right when there is one.
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
-        root.addView(header);
+        col.addView(header, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(56)));
         TextView title = text("Voice Search", 32, Color.WHITE);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         header.addView(title, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        header.addView(supportButton());
+        updateReady = actionButton("Update ready", "update", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                startActivity(new Intent(ChooserActivity.this, UpdatesActivity.class));
+            }
+        });
+        updateReady.setVisibility(View.GONE);
+        header.addView(updateReady);
 
-        intro = text("", 17, GREY);
-        intro.setPadding(0, dp(0), 0, dp(8));
-        root.addView(intro);
+        tileBox = new LinearLayout(this);
+        tileBox.setOrientation(LinearLayout.VERTICAL);
+        tileBox.setGravity(Gravity.CENTER_HORIZONTAL);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        tlp.topMargin = dp(8);
+        col.addView(tileBox, tlp);
 
-        rows = new LinearLayout(this);
-        rows.setOrientation(LinearLayout.VERTICAL);
-        root.addView(rows, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        clp.topMargin = dp(14);
+        clp.leftMargin = dp(8);
+        clp.rightMargin = dp(8);
+        col.addView(continueWatchingButton(), clp);
 
-        // Bottom: one row of buttons, and under it which app has the voice button, update news
-        // and how to come back.
-        LinearLayout bottom = new LinearLayout(this);
-        bottom.setOrientation(LinearLayout.HORIZONTAL);
-        bottom.setGravity(Gravity.CENTER_VERTICAL);
-        bottom.setPadding(0, dp(4), 0, 0);
-        root.addView(bottom);
+        // The four links.
+        LinearLayout links = new LinearLayout(this);
+        links.setOrientation(LinearLayout.HORIZONTAL);
+        links.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        llp.topMargin = dp(18);
+        col.addView(links, llp);
+        links.addView(link("Updates", "updates", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                startActivity(new Intent(ChooserActivity.this, UpdatesActivity.class));
+            }
+        }));
+        links.addView(link("Help", "help", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                startActivity(new Intent(ChooserActivity.this, ReportActivity.class));
+            }
+        }));
+        links.addView(link("☕ Support", "support", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                startActivity(new Intent(ChooserActivity.this, SupportActivity.class));
+            }
+        }));
+        links.addView(link("Remove", "remove", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                confirmRemove();
+            }
+        }));
 
-        done = doneButton();
-        bottom.addView(done);
-        bottom.addView(updatesButton());
-        bottom.addView(reportButton());
-        bottom.addView(removeButton());
+        // One line for news: "Removing...", a went-back notice. Empty most of the time.
+        note = text("", 16, ACCENT);
+        note.setGravity(Gravity.CENTER);
+        note.setVisibility(View.GONE);
+        LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        nlp.topMargin = dp(10);
+        col.addView(note, nlp);
 
-        LinearLayout notes = new LinearLayout(this);
-        notes.setOrientation(LinearLayout.VERTICAL);
-        notes.setPadding(0, dp(8), 0, 0);
-        root.addView(notes);
-
-        // Which app has the voice button; starts with "Saved" once a choice is made.
-        saved = text("", 18, ACCENT);
-        saved.setTypeface(Typeface.DEFAULT_BOLD);
-        notes.addView(saved);
-
-        // Update news: "Update available", "isn't finished until you restart", or a went-back notice.
-        updateNote = text("", 16, ACCENT);
-        updateNote.setPadding(0, dp(2), 0, 0);
-        notes.addView(updateNote);
-
-        TextView hint = text("To get back here, hold the voice button and say \"Voice settings\".", 15, GREY);
-        hint.setPadding(0, dp(2), 0, 0);
-        notes.addView(hint);
-
-        // Scrolls if a smaller screen can't fit it all; the remote's focus scrolls it.
+        // Scrolls only if a smaller screen can't fit it all; the remote's focus scrolls it.
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
         scroll.setBackgroundColor(BACKGROUND);
@@ -199,396 +292,172 @@ public class ChooserActivity extends Activity {
     }
 
     @Override
+    protected void onPause() {
+        View f = getCurrentFocus();
+        focusKey = f == null || f.getTag() == null ? null : String.valueOf(f.getTag());
+        super.onPause();
+    }
+
+    @Override
     protected void onResume() {
         super.onResume();
-        refresh(null);
+        buildTiles();
+        updateContinueWatching();
+
+        Updater.Release offer = Updater.available(this);
+        updateReady.setVisibility(SettingsModel.updateButtonShows(offer != null,
+                offer != null && Updater.isSkipped(this, offer.version),
+                Updater.stagedVersion(this) != null) ? View.VISIBLE : View.GONE);
+
         String notice = Updater.takeNotice(this);
-        String line = notice != null ? notice : Updater.settingsLine(this);
-        updateNote.setText(line == null ? "" : line);
-        updateNote.setVisibility(line == null ? View.GONE : View.VISIBLE);
+        if (notice != null) say(notice, ORANGE);
+
+        View want = focusKey == null ? null : getWindow().getDecorView().findViewWithTag(focusKey);
+        if (want == null || want.getVisibility() != View.VISIBLE) {
+            TileView picked = null;
+            for (TileView t : tileViews.values()) if (t.picked) picked = t;
+            want = picked != null ? picked.view : tileViews.isEmpty() ? null : tileViews.values().iterator().next().view;
+        }
+        if (want != null) want.requestFocus();
     }
 
-    /** Rebuilds the rows. Focus goes to the row for focusId, else the current choice. */
-    private void refresh(String focusId) {
-        rows.removeAllViews();
-        Targets.Target current = current(this);
-        View focus = null;
+    private void say(String text, int color) {
+        note.setText(text);
+        note.setTextColor(color);
+        note.setVisibility(text == null || text.isEmpty() ? View.GONE : View.VISIBLE);
+    }
 
-        rows.addView(namesRow());
-        // The apps sit two to a line, so all of them (and the buttons below) fit without scrolling.
-        LinearLayout pair = null;
-        for (int i = 0; i < Targets.ALL.length; i++) {
-            final Targets.Target t = Targets.ALL[i];
-            boolean installed = isInstalled(this, t.packageName);
-            boolean selected = t == current;
-            View row = row(t, installed, selected);
-            if (i % 2 == 0) {
-                pair = new LinearLayout(this);
-                pair.setOrientation(LinearLayout.HORIZONTAL);
-                pair.setBaselineAligned(false);
-                LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f); // the lines share the spare height
-                plp.bottomMargin = dp(7);
-                rows.addView(pair, plp);
-            } else {
-                ((LinearLayout.LayoutParams) row.getLayoutParams()).leftMargin = dp(10);
+    // ----- the tiles -----
+
+    /** Draws the tiles: installed apps plus Amazon, as many to a line as {@link SettingsModel} says. */
+    private void buildTiles() {
+        tileBox.removeAllViews();
+        tileViews.clear();
+        List<SettingsModel.Tile> tiles = SettingsModel.tiles(savedTargetId(this), installedTargets(this));
+        int[] sizes = SettingsModel.rowSizes(tiles.size());
+        int next = 0;
+        for (int size : sizes) {
+            LinearLayout line = new LinearLayout(this);
+            line.setOrientation(LinearLayout.HORIZONTAL);
+            line.setGravity(Gravity.CENTER);
+            for (int i = 0; i < size; i++, next++) {
+                final SettingsModel.Tile t = tiles.get(next);
+                final TileView tv = new TileView(t.target, t.selected);
+                tileViews.put(t.target.id, tv);
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(TILE_W), dp(TILE_H));
+                lp.setMargins(dp(8), dp(8), dp(8), dp(8));
+                line.addView(tv.view, lp);
+                tv.view.setOnFocusChangeListener(new View.OnFocusChangeListener() {
+                    @Override
+                    public void onFocusChange(View v, boolean hasFocus) {
+                        tv.focused = hasFocus;
+                        tv.paint();
+                    }
+                });
+                tv.view.setOnClickListener(new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        pick(t.target);
+                    }
+                });
             }
-            pair.addView(row);
-            if (installed && (t.id.equals(focusId) || (focusId == null && selected))) focus = row;
+            tileBox.addView(line);
         }
-        if (Targets.ALL.length % 2 == 1) { // an empty half keeps the last app the same width as the others
-            View gap = new View(this);
-            LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(0, 1, 1f);
-            glp.leftMargin = dp(10);
-            pair.addView(gap, glp);
-        }
-        if (current == Targets.TIVIMATE) rows.addView(prewarmRow()); // TiviMate's own setting
-        rows.addView(cwRow());
-        if (focus == null && rows.getChildCount() > 1) focus = rows.getChildAt(1); // the first app line
-        if (focus != null) focus.requestFocus();
-
-        updateIntro();
-        saved.setText(current == null ? "Install Stremio, Nuvio, WuPlay, TiviMate or SmartTube to start."
-                : "Voice search uses " + current.name + ".");
     }
 
-    private View row(final Targets.Target t, boolean installed, boolean selected) {
+    /** A pick saves at once and moves the highlight; nothing else changes on the screen. */
+    private void pick(Targets.Target t) {
+        saveTargetId(this, t.id);
+        Targets.Target now = current(this);
+        for (TileView tv : tileViews.values()) {
+            tv.picked = tv.target == now;
+            tv.paint();
+        }
+    }
+
+    // ----- Continue Watching -----
+
+    /** The one On/Off button. A press flips it and saves at once; the add-on redraws the home screen's row. */
+    private View continueWatchingButton() {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(18), dp(2), dp(18), dp(2));
-        // Half the width each (the caller puts two in a line); as tall as the taller of the two.
-        row.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f));
-
+        row.setPadding(dp(28), dp(10), dp(28), dp(10));
+        row.setTag("cw");
         final GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(18));
         bg.setColor(CARD);
-        bg.setCornerRadius(dp(16));
         row.setBackground(bg);
-
-        TextView mark = text(selected ? "✓" : "", 26, ACCENT);
-        mark.setTypeface(Typeface.DEFAULT_BOLD);
-        mark.setWidth(dp(40));
-        row.addView(mark);
 
         LinearLayout words = new LinearLayout(this);
         words.setOrientation(LinearLayout.VERTICAL);
-        words.addView(text(t.name, 22, Color.WHITE));
-        TextView desc = text(installed ? t.description : "Not installed", 15, GREY);
-        desc.setSingleLine(true);
-        desc.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        words.addView(desc);
+        words.addView(text("Continue Watching", 24, Color.WHITE));
+        cwDetail = text("", 15, ORANGE); // only when something is wrong (paused, trying again)
+        cwDetail.setSingleLine(true);
+        cwDetail.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        cwDetail.setVisibility(View.GONE);
+        words.addView(cwDetail);
         row.addView(words, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
-        if (!installed) {
-            row.setAlpha(0.4f);
-            row.setFocusable(false);
-            return row;
-        }
+        cwValue = text("On", 26, ACCENT);
+        cwValue.setTypeface(Typeface.DEFAULT_BOLD);
+        row.addView(cwValue);
+
         row.setFocusable(true);
         row.setOnFocusChangeListener(new View.OnFocusChangeListener() {
             @Override
             public void onFocusChange(View v, boolean hasFocus) {
-                bg.setStroke(hasFocus ? dp(4) : 0, Color.WHITE);
+                bg.setStroke(hasFocus ? dp(5) : 0, Color.WHITE);
+                bg.setColor(hasFocus ? PANEL : CARD);
             }
         });
         row.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                saveTargetId(ChooserActivity.this, t.id);
-                refresh(t.id);
-                saved.setText("Saved \u2713  Voice search now uses " + t.name + ".");
-                done.requestFocus(); // one more press closes the screen
+                ContinueWatching.setMaster(ChooserActivity.this, !ContinueWatching.masterOn(ChooserActivity.this));
+                updateContinueWatching();
             }
         });
         return row;
     }
 
-    /** The "Say the app's name" switch, above the app rows. A press flips it and saves at once. */
-    private View namesRow() {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(24), dp(7), dp(24), dp(7));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        lp.bottomMargin = dp(7);
-        row.setLayoutParams(lp);
-
-        final GradientDrawable bg = new GradientDrawable();
-        bg.setColor(CARD);
-        bg.setCornerRadius(dp(16));
-        row.setBackground(bg);
-
-        LinearLayout words = new LinearLayout(this);
-        words.setOrientation(LinearLayout.VERTICAL);
-        words.addView(text("Say the app's name", 21, Color.WHITE));
-        words.addView(text("Like \"Bluey on SmartTube\"", 15, GREY));
-        row.addView(words, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-
-        final TextView value = text(appNamesEnabled(this) ? "On" : "Off", 24, ACCENT);
-        value.setTypeface(Typeface.DEFAULT_BOLD);
-        row.addView(value);
-
-        row.setFocusable(true);
-        row.setOnFocusChangeListener(new View.OnFocusChangeListener() {
-            @Override
-            public void onFocusChange(View v, boolean hasFocus) {
-                bg.setStroke(hasFocus ? dp(4) : 0, Color.WHITE);
-            }
-        });
-        row.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                boolean on = !appNamesEnabled(ChooserActivity.this);
-                setAppNamesEnabled(ChooserActivity.this, on);
-                updateIntro();
-                value.setText(on ? "On" : "Off");
-                saved.setText("Saved \u2713  " + (on ? "Say an app's name to search there."
-                        : "Always uses the ticked app."));
-            }
-        });
-        return row;
+    private void updateContinueWatching() {
+        boolean on = ContinueWatching.masterOn(this);
+        cwValue.setText(on ? "On" : "Off");
+        String line = ContinueWatching.statusLine(this); // "On", "Off", or a sentence when something is wrong
+        boolean plain = "On".equals(line) || "Off".equals(line);
+        cwDetail.setText(line);
+        cwDetail.setVisibility(plain ? View.GONE : View.VISIBLE);
     }
 
-    /** TiviMate only: "Get TiviMate ready while I talk", When nothing is playing / Always. A press flips it. */
-    private View prewarmRow() {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(24), dp(7), dp(24), dp(7));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        lp.bottomMargin = dp(7);
-        row.setLayoutParams(lp);
+    // ----- the links -----
 
-        final GradientDrawable bg = new GradientDrawable();
-        bg.setColor(CARD);
-        bg.setCornerRadius(dp(16));
-        row.setBackground(bg);
-
-        LinearLayout words = new LinearLayout(this);
-        words.setOrientation(LinearLayout.VERTICAL);
-        words.addView(text("Faster TiviMate", 21, Color.WHITE));
-        words.addView(text("Always is quickest, but stops a channel that's playing", 15, GREY));
-        row.addView(words, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-
-        final TextView value = text(prewarmLabel(tivimatePrewarm(this)), 24, ACCENT);
-        value.setTypeface(Typeface.DEFAULT_BOLD);
-        row.addView(value);
-
-        row.setFocusable(true);
-        row.setOnFocusChangeListener(new View.OnFocusChangeListener() {
-            @Override
-            public void onFocusChange(View v, boolean hasFocus) {
-                bg.setStroke(hasFocus ? dp(4) : 0, Color.WHITE);
-            }
-        });
-        row.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                String now = TiviMatePrewarm.ALWAYS.equals(tivimatePrewarm(ChooserActivity.this))
-                        ? TiviMatePrewarm.IDLE : TiviMatePrewarm.ALWAYS;
-                setTivimatePrewarm(ChooserActivity.this, now);
-                value.setText(prewarmLabel(now));
-                saved.setText("Saved \u2713  Faster TiviMate: " + prewarmLabel(now) + ".");
-            }
-        });
-        return row;
-    }
-
-    /**
-     * Continue Watching: one row with the master switch and, on the right, what it is doing (On, Off,
-     * or paused because Amazon's home screen changed). Under it one switch per covered app that is
-     * installed, all on by default. A press flips a switch and saves at once; the add-on updates the
-     * home screen's row the next time the home screen isn't showing.
-     */
-    private View cwRow() {
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        blp.bottomMargin = dp(7);
-        box.setLayoutParams(blp);
-
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(24), dp(7), dp(24), dp(7));
-        final GradientDrawable bg = new GradientDrawable();
-        bg.setColor(CARD);
-        bg.setCornerRadius(dp(16));
-        row.setBackground(bg);
-
-        LinearLayout words = new LinearLayout(this);
-        words.setOrientation(LinearLayout.VERTICAL);
-        words.addView(text("Continue Watching", 21, Color.WHITE));
-        final TextView status = text(ContinueWatching.statusLine(this), 15, GREY);
-        status.setSingleLine(true);
-        status.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        words.addView(status);
-        row.addView(words, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-
-        final TextView value = text(ContinueWatching.masterOn(this) ? "On" : "Off", 24, ACCENT);
-        value.setTypeface(Typeface.DEFAULT_BOLD);
-        row.addView(value);
-        row.setFocusable(true);
-        row.setOnFocusChangeListener(new View.OnFocusChangeListener() {
-            @Override
-            public void onFocusChange(View v, boolean hasFocus) {
-                bg.setStroke(hasFocus ? dp(4) : 0, Color.WHITE);
-            }
-        });
-        row.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                boolean on = !ContinueWatching.masterOn(ChooserActivity.this);
-                ContinueWatching.setMaster(ChooserActivity.this, on);
-                value.setText(on ? "On" : "Off");
-                status.setText(ContinueWatching.statusLine(ChooserActivity.this));
-                saved.setText("Saved \u2713  Continue Watching is " + (on ? "on." : "off."));
-                refresh(null);
-            }
-        });
-        box.addView(row);
-
-        if (ContinueWatching.masterOn(this)) {
-            LinearLayout apps = new LinearLayout(this);
-            apps.setOrientation(LinearLayout.HORIZONTAL);
-            apps.setPadding(dp(24), dp(5), 0, 0);
-            for (Targets.Target t : Targets.coveredInstalled(ContinueWatching.COVERED, installedTargets(this))) {
-                apps.addView(cwAppChip(t));
-            }
-            if (apps.getChildCount() > 0) box.addView(apps);
-        }
-        return box;
-    }
-
-    /** One covered app's switch under Continue Watching: "Stremio  On". */
-    private View cwAppChip(final Targets.Target t) {
-        final TextView chip = text("", 17, Color.WHITE);
-        chip.setPadding(dp(18), dp(5), dp(18), dp(5));
-        chip.setSingleLine(true);
-        final GradientDrawable bg = new GradientDrawable();
-        bg.setCornerRadius(dp(14));
-        chip.setBackground(bg);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        lp.rightMargin = dp(10);
-        chip.setLayoutParams(lp);
-        chip.setFocusable(true);
-        final Runnable paint = new Runnable() {
-            @Override
-            public void run() {
-                boolean on = ContinueWatching.appOn(ChooserActivity.this, t.id);
-                chip.setText(t.name + "  " + (on ? "On" : "Off"));
-                bg.setColor(on ? CARD : 0xFF0F1524);
-                chip.setTextColor(on ? Color.WHITE : GREY);
-            }
-        };
-        paint.run();
-        chip.setOnFocusChangeListener(new View.OnFocusChangeListener() {
-            @Override
-            public void onFocusChange(View v, boolean hasFocus) {
-                bg.setStroke(hasFocus ? dp(3) : 0, Color.WHITE);
-            }
-        });
-        chip.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                ContinueWatching.setAppOn(ChooserActivity.this, t.id, !ContinueWatching.appOn(ChooserActivity.this, t.id));
-                paint.run();
-                saved.setText("Saved \u2713  Continue Watching for " + t.name + " is "
-                        + (ContinueWatching.appOn(ChooserActivity.this, t.id) ? "on." : "off."));
-            }
-        });
-        return chip;
-    }
-
-    /** The line under the title: what the ticked app is for, which depends on "Say the app's name". */
-    private void updateIntro() {
-        intro.setText(appNamesEnabled(this)
-                ? "Hold the voice button and say what to watch. It opens in the ticked app, or the app you name."
-                : "Hold the voice button and say what to watch. It opens in the ticked app.");
-    }
-
-    private static String prewarmLabel(String mode) {
-        return TiviMatePrewarm.ALWAYS.equals(mode) ? "Always" : "When nothing's playing";
-    }
-
-    /** "Done": closes the screen, back to where it was opened from (Home, from the tile). */
-    private View doneButton() {
-        return actionButton("Done", new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                finish();
-            }
-        });
-    }
-
-    /** "Updates": opens the Updates screen. */
-    private View updatesButton() {
-        View b = actionButton("Updates", new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                startActivity(new Intent(ChooserActivity.this, UpdatesActivity.class));
-            }
-        });
-        ((LinearLayout.LayoutParams) b.getLayoutParams()).leftMargin = dp(16);
+    private View link(String label, String key, View.OnClickListener onClick) {
+        View b = actionButton(label, key, onClick);
+        ((LinearLayout.LayoutParams) b.getLayoutParams()).setMargins(dp(8), 0, dp(8), 0);
         return b;
     }
 
-    /** "Support": opens the screen with the Buy Me a Coffee code. */
-    private View supportButton() {
-        View b = actionButton("\u2615 Support", new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                startActivity(new Intent(ChooserActivity.this, SupportActivity.class));
-            }
-        });
-        ((LinearLayout.LayoutParams) b.getLayoutParams()).leftMargin = dp(16);
-        return b;
-    }
-
-    /** "Send a problem report": opens the report screen. */
-    private View reportButton() {
-        View b = actionButton("Report a problem", new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                startActivity(new Intent(ChooserActivity.this, ReportActivity.class));
-            }
-        });
-        ((LinearLayout.LayoutParams) b.getLayoutParams()).leftMargin = dp(16);
-        return b;
-    }
-
-    /** "Remove Voice Search": asks first, then has the add-on take itself away at the next restart. */
-    private View removeButton() {
-        View b = actionButton("Remove Voice Search", new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                AlertDialog d = new AlertDialog.Builder(ChooserActivity.this)
-                        .setTitle("Remove Voice Search?")
-                        .setMessage("Alexa gets the button back after a restart.")
-                        .setPositiveButton("Remove", new DialogInterface.OnClickListener() {
-                            @Override
-                            public void onClick(DialogInterface d, int which) {
-                                remove();
-                            }
-                        })
-                        .setNegativeButton("Cancel", null)
-                        .create();
-                d.show();
-                d.getButton(DialogInterface.BUTTON_NEGATIVE).requestFocus(); // the safe choice
-            }
-        });
-        ((LinearLayout.LayoutParams) b.getLayoutParams()).leftMargin = dp(16);
-        return b;
+    /** "Remove": asks first, then has the add-on take itself away at the next restart. */
+    private void confirmRemove() {
+        AlertDialog d = new AlertDialog.Builder(ChooserActivity.this)
+                .setTitle("Remove Voice Search?")
+                .setMessage("Alexa gets the button back after a restart.")
+                .setPositiveButton("Remove", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int which) {
+                        remove();
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .create();
+        d.show();
+        d.getButton(DialogInterface.BUTTON_NEGATIVE).requestFocus(); // the safe choice
     }
 
     /** Sends the "remove" request (the add-on does it as root); no root is needed here. */
     private void remove() {
-        updateNote.setText("Removing\u2026");
-        updateNote.setVisibility(View.VISIBLE);
+        say("Removing…", ACCENT);
         new Thread(new Runnable() {
             @Override
             public void run() {
@@ -605,10 +474,10 @@ public class ChooserActivity extends Activity {
                     public void run() {
                         if (isFinishing() || isDestroyed()) return;
                         if (why != null) {
-                            updateNote.setText("Couldn't remove it: " + why);
+                            say("Couldn't remove it: " + why, ORANGE);
                             return;
                         }
-                        updateNote.setText("Voice Search will be removed at the next restart.");
+                        say("Voice Search will be removed at the next restart.", ACCENT);
                         new AlertDialog.Builder(ChooserActivity.this)
                                 .setTitle("Voice Search will be removed")
                                 .setMessage("Restart the stick to finish. After that you can uninstall the Voice Search "
@@ -629,7 +498,7 @@ public class ChooserActivity extends Activity {
 
     /** Asks the add-on to restart the stick (the same request the Updates screen uses). */
     private void restart() {
-        updateNote.setText("Restarting\u2026");
+        say("Restarting…", ACCENT);
         new Thread(new Runnable() {
             @Override
             public void run() {
@@ -645,18 +514,19 @@ public class ChooserActivity extends Activity {
                 new Handler(Looper.getMainLooper()).post(new Runnable() {
                     @Override
                     public void run() {
-                        updateNote.setText("Couldn't restart: " + why);
+                        say("Couldn't restart: " + why, ORANGE);
                     }
                 });
             }
         }, "remove-restart").start();
     }
 
-    private View actionButton(String label, View.OnClickListener onClick) {
-        TextView b = text(label, 19, Color.WHITE);
+    private View actionButton(String label, String key, View.OnClickListener onClick) {
+        TextView b = text(label, 20, Color.WHITE);
         b.setGravity(Gravity.CENTER);
         b.setSingleLine(true); // a label never breaks onto a second line
-        b.setPadding(dp(22), dp(8), dp(22), dp(8));
+        b.setPadding(dp(24), dp(9), dp(24), dp(9));
+        b.setTag(key);
         final GradientDrawable bg = new GradientDrawable();
         bg.setColor(CARD);
         bg.setCornerRadius(dp(16));

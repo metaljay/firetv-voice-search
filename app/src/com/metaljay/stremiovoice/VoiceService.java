@@ -172,6 +172,7 @@ public class VoiceService extends Service {
         packages.addDataScheme("package");
         registerReceiver(packageReceiver, packages);
         ChooserActivity.publishActiveTarget(this); // right after boot, and after any update
+        ContinueWatching.migrate(this); // the first start of 2.8 clears old per-app "off" switches
 
         Updater.dir(this); // makes the folder the add-on's script shares with the app
         UpdateJob.schedule(this); // the scheduled update check; does nothing if already scheduled
@@ -403,13 +404,13 @@ public class VoiceService extends Service {
             return;
         }
 
-        // The app to search in: the one named ("... on Stremio") if saying names is on and the app is
+        // The app to search in: the one named ("... on Stremio", always listened for since 2.8) if it is
         // installed, else the default. A named app that isn't installed is said so in the bar.
         Targets.Target target = testTarget != null ? testTarget : ChooserActivity.current(this);
         testTarget = null;
         String note = null;
         Targets.Target openOnly = null; // a named app with no search: it is opened, nothing is searched
-        Targets.Target named = ChooserActivity.appNamesEnabled(this) ? Targets.named(heard) : null;
+        Targets.Target named = SettingsModel.appNamesOn(null) ? Targets.named(heard) : null; // always on
         if (named != null) {
             if (ChooserActivity.isInstalled(this, named.packageName)) {
                 if (named.mode == Targets.Mode.OPEN_ONLY) {
