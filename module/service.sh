@@ -482,6 +482,8 @@ CWDIR=/data/data/$PKG/files/cw          # the helper's working folder (owned by 
 CW_DEX="$MODDIR/cw.dex"                 # the root helper: runs once, then exits
 CW_STREMIO=/data/data/com.stremio.one/shared_prefs/core.xml
 CW_NUVIO=/data/data/com.nuvio.tv/files/datastore/watch_progress_recent_preferences.preferences_pb
+CW_WUPLAY=/data/data/app.wuplay.androidtv/files/datastore/library.preferences_pb
+CW_STDIR=/data/data/org.smarttube.stable/files/app_prefs   # SmartTube: one *_state_updater_data file per account (the shell only looks at dates and sizes, never names)
 CW_TIVI=/data/data/ar.tvplayer.tv/databases/TvPlayer.db   # TiviMate's database (WAL: its news lands in the -wal file first)
 CW_TICK=0          # seconds since the loop began (counted in calls, so a clock jump can't confuse it)
 CW_DUE=0           # 1: the home screen's row should be brought up to date
@@ -528,7 +530,7 @@ cw_take_request() {
 # The covered apps' history files (SmartTube's and WuPlay's join the two lists below, one line each).
 # Has one of them been written since the marker was touched? (the shell's own "-nt": no new program)
 cw_history_changed() {
-    for _cw_f in "$CW_STREMIO" "$CW_NUVIO" "$CW_TIVI" "$CW_TIVI-wal"; do
+    for _cw_f in "$CW_STREMIO" "$CW_NUVIO" "$CW_WUPLAY" "$CW_TIVI" "$CW_TIVI-wal" "$CW_STDIR"/*_state_updater_data; do
         [ -f "$_cw_f" ] || continue
         # busybox's "-nt" is false when the marker does not exist yet, so a missing marker means "never looked"
         if [ ! -e "$CW_HIST_MARK" ] || [ "$_cw_f" -nt "$CW_HIST_MARK" ]; then return 0; fi
@@ -543,7 +545,7 @@ cw_history_changed() {
 # search, about six times cheaper on the stick (40 ms instead of 250 ms on a 370 kB file), and
 # the cost is paid on every save while something plays. Magisk's own tools, when present (the
 # system's tr is much slower).
-# Nuvio's file and TiviMate's database are folded in by their size only (not their dates): Nuvio
+# Nuvio's, WuPlay's and SmartTube's files and TiviMate's database are folded in by their size only (not their dates): Nuvio
 # rewrites its file every few seconds while something plays, and TiviMate's news lands in its -wal
 # file, so a date would look like a new title each time. A new title or episode makes Nuvio's file
 # grow; a TiviMate channel change leaves the sizes alone and counts as "position moved" (a minute
@@ -553,7 +555,7 @@ cw_fingerprint() {
     _cw_b=""
     [ -x "$BB" ] && _cw_b=$BB
     _cw_sz=""
-    for _cw_f in "$CW_NUVIO" "$CW_TIVI"; do
+    for _cw_f in "$CW_NUVIO" "$CW_WUPLAY" "$CW_TIVI" "$CW_STDIR"/*_state_updater_data; do
         [ -f "$_cw_f" ] && _cw_sz="$_cw_sz $_cw_f"
     done
     {

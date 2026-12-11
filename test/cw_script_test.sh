@@ -117,7 +117,7 @@ POWER="mWakefulness=Awake"; CW_DUE=0
 
 # --- the history check: every 15 s, a cheap fingerprint of which episode each title is on
 CW_STREMIO="$TMP/core.xml"; CW_HIST_MARK="$TMP/history.mark"
-CW_NUVIO="$TMP/nuvio.pb"; CW_TIVI="$TMP/TvPlayer.db"   # the other covered apps' files: not there until a test makes them
+CW_NUVIO="$TMP/nuvio.pb"; CW_WUPLAY="$TMP/wuplay.pb"; CW_STDIR="$TMP/stdir"; CW_TIVI="$TMP/TvPlayer.db"   # the other covered apps' files: not there until a test makes them
 cp "$(dirname "$SERVICE")/../test/fixtures/cw/stremio_core.xml" "$CW_STREMIO"
 saved() { touch -t 202001010000 "$CW_HIST_MARK"; }   # the app saved its history: newer than the last look
 TOP="mResumedActivity: ActivityRecord{2 u0 com.stremio.one/.MainActivity t2}"
@@ -215,6 +215,24 @@ check "files: Nuvio saved at the same size (a position): only noted" "0 1" "$CW_
 CW_TICK=1300; cw_history_check
 check "files: and 5 minutes after the last run: a minute run" "1 minute" "$CW_DUE $CW_REASON"
 rm -f "$CW_NUVIO"
+# WuPlay's file and SmartTube's per-account files (the glob, no program)
+old_look; check "files: WuPlay's file not there: nothing" 1 "$(cw_history_changed; echo $?)"
+printf 'one' > "$CW_WUPLAY"; saved
+check "files: WuPlay's file saved since the look: changed" 0 "$(cw_history_changed; echo $?)"
+fp_w1=$(cw_fingerprint); printf 'one more' > "$CW_WUPLAY"
+check "fingerprint: WuPlay's file grew: another print" 1 "$([ "$fp_w1" != "$(cw_fingerprint)" ] && echo 1 || echo 0)"
+rm -f "$CW_WUPLAY"; old_look
+mkdir -p "$CW_STDIR"; printf 'a' > "$CW_STDIR/acct1_state_updater_data"; printf 'z' > "$CW_STDIR/unrelated"; saved
+check "files: a SmartTube state file saved since the look: changed" 0 "$(cw_history_changed; echo $?)"
+old_look; rm -f "$CW_STDIR/acct1_state_updater_data"; saved; CW_STREMIO="$TMP/none.xml"
+check "files: only an unrelated file in SmartTube's folder: nothing" 1 "$(cw_history_changed; echo $?)"
+CW_STREMIO="$TMP/core.xml"
+printf 'a' > "$CW_STDIR/acct1_state_updater_data"; fp_s1=$(cw_fingerprint); printf 'abc' > "$CW_STDIR/acct1_state_updater_data"
+check "fingerprint: SmartTube's file grew: another print" 1 "$([ "$fp_s1" != "$(cw_fingerprint)" ] && echo 1 || echo 0)"
+touch -t 203001010000 "$CW_STDIR/acct1_state_updater_data"; fp_s2=$(cw_fingerprint); touch "$CW_STDIR/acct1_state_updater_data"
+check "fingerprint: SmartTube's file saved again at the same size: same print" "$fp_s2" "$(cw_fingerprint)"
+check "fingerprint: the account's file name is not in the log" 0 "$(grep -c acct1 "$LOG")"
+rm -rf "$CW_STDIR"
 CW_STREMIO="$TMP/core.xml"
 unset -f stat
 
