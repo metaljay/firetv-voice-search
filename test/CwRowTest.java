@@ -352,14 +352,22 @@ public class CwRowTest {
         // a run that died between untag and retag: the row has no tag, so it is found and tagged again
         FakeStore lost = new FakeStore();
         lost.tagged = false;
+        lost.rows.get(0).data = Smile.encode(RowWriter.withRefs((Map<String, Object>) Smile.decode(lost.rows.get(0).data), Arrays.asList(c.tileRef)));
         Engine.Result lr = Engine.run(lost, new FakeSignal(), IDS, picks(film), NOW);
         CwKit.check("row found without its tag: tagged again and written", Engine.OK.equals(lr.state) && lost.tagged
                 && lost.log.get(0).equals("retag"));
         FakeStore lostTwo = new FakeStore();
         lostTwo.tagged = false;
+        lostTwo.rows.get(0).data = Smile.encode(RowWriter.withRefs((Map<String, Object>) Smile.decode(lostTwo.rows.get(0).data), Arrays.asList(c.tileRef)));
         lostTwo.addRow();
+        lostTwo.rows.get(1).data = lostTwo.rows.get(0).data;
         Engine.Result lr2 = Engine.run(lostTwo, new FakeSignal(), IDS, picks(film), NOW);
         CwKit.check("two untagged candidates: not guessed, waits as missing", Engine.WAITING.equals(lr2.state) && !lostTwo.tagged);
+        FakeStore amazonsCopy = new FakeStore();
+        amazonsCopy.tagged = false;   // flagged as Continue watching, but none of our refs in it: Amazon's own record
+        FakeSignal sgA = new FakeSignal();
+        CwKit.check("an untagged Continue watching channel without our refs: left alone, waiting", Engine.WAITING.equals(Engine.run(amazonsCopy, sgA, IDS, picks(film), NOW).state)
+                && amazonsCopy.log.isEmpty() && !amazonsCopy.tagged && amazonsCopy.ours.isEmpty());
         FakeStore otherChannel = new FakeStore();
         otherChannel.tagged = false;
         Map<String, Object> notCw = (Map<String, Object>) Smile.decode(CwKit.fixture("row.smile"));

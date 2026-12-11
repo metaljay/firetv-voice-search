@@ -103,7 +103,7 @@ public final class Engine {
             if (schemaOk && rows.isEmpty()) {
                 // A run that died between taking the tag out and putting it back leaves the row without
                 // its tag, so it would look missing for good. If exactly one saved channel is the
-                // Continue watching row, put its tag back and carry on with it.
+                // Continue watching row and already holds refs of ours, put its tag back and carry on with it.
                 Store.Record orphan = untaggedRow(store);
                 if (orphan != null) {
                     store.retag(orphan.id);
@@ -176,6 +176,8 @@ public final class Engine {
                 Object ch = ((Map<String, Object>) o).get("csChannel");
                 boolean isCw = ch instanceof Map && "true".equals(String.valueOf(((Map<String, Object>) ch).get("isContinueWatchingRow")));
                 if (!isCw) continue;
+                // only the row we wrote ourselves (it holds refs of ours); another channel flagged the same way is Amazon's
+                if (RowWriter.ourRefs((Map<String, Object>) o).isEmpty()) continue;
                 if (found != null) return null;
                 found = r;
             } catch (RuntimeException e) {
