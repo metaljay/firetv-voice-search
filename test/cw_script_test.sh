@@ -117,6 +117,7 @@ POWER="mWakefulness=Awake"; CW_DUE=0
 
 # --- the history check: every 15 s, a cheap fingerprint of which episode each title is on
 CW_STREMIO="$TMP/core.xml"; CW_HIST_MARK="$TMP/history.mark"
+CW_NUVIO="$TMP/nuvio.pb"; CW_TIVI="$TMP/TvPlayer.db"   # the other covered apps' files: not there until a test makes them
 cp "$(dirname "$SERVICE")/../test/fixtures/cw/stremio_core.xml" "$CW_STREMIO"
 saved() { touch -t 202001010000 "$CW_HIST_MARK"; }   # the app saved its history: newer than the last look
 TOP="mResumedActivity: ActivityRecord{2 u0 com.stremio.one/.MainActivity t2}"
@@ -171,6 +172,51 @@ check "history: and then not again" 0 "$CW_DUE"
 reset_hist; cw_history_check; saved; next_episode; moved 700000; CW_LAST_RUN=0; CW_TICK=1015; cw_history_check
 check "history: a title and a position change together: one ask" "1 title 0" "$CW_DUE $CW_REASON $CW_POS_MOVED"
 prev_episode; moved 600000
+
+# --- Nuvio's and TiviMate's files: noticed by date (no new program), told apart by size
+CW_STREMIO="$TMP/core.xml"
+stat() { shift 2; for _f in "$@"; do [ -f "$_f" ] && echo "$_f $(wc -c < "$_f" | tr -d ' ')"; done; }   # stands for: stat -c '%n %s' (the Mac's stat has no -c)
+old_look() { touch -t 203001010000 "$CW_HIST_MARK"; }   # a look later than every file: nothing is newer
+reset_hist; old_look
+check "files: none of the other apps' files exist, Stremio's is older than the look: nothing changed" 1 "$(cw_history_changed && echo 0 || echo 1)"
+printf 'one' > "$CW_NUVIO"; saved
+check "files: Nuvio's file saved since the look: changed" 0 "$(cw_history_changed; echo $?)"
+old_look
+check "files: and not again once looked at" 1 "$(cw_history_changed; echo $?)"
+printf 'x' > "$CW_TIVI-wal"; saved
+check "files: TiviMate's -wal file saved since the look: changed" 0 "$(cw_history_changed; echo $?)"
+old_look; rm -f "$CW_TIVI-wal"
+printf 'x' > "$CW_TIVI"; saved
+check "files: TiviMate's database saved since the look: changed" 0 "$(cw_history_changed; echo $?)"
+rm -f "$CW_TIVI"; old_look
+rm -f "$CW_HIST_MARK"
+check "files: no marker yet and a file there: 'never looked' counts as changed" 0 "$(printf 'x' > "$CW_NUVIO"; cw_history_changed; echo $?)"
+
+# the fingerprint folds in the sizes (not the dates)
+printf 'one' > "$CW_NUVIO"; fp_n1=$(cw_fingerprint)
+touch -t 203001010000 "$CW_NUVIO"; check "fingerprint: Nuvio's file saved again at the same size: same print" "$fp_n1" "$(cw_fingerprint)"
+printf 'one more title' > "$CW_NUVIO"; check "fingerprint: Nuvio's file grew (a new title): another print" 1 "$([ "$fp_n1" != "$(cw_fingerprint)" ] && echo 1 || echo 0)"
+printf 'x' > "$CW_TIVI"; fp_t1=$(cw_fingerprint); printf 'xyz' > "$CW_TIVI"
+check "fingerprint: TiviMate's database changed size: another print" 1 "$([ "$fp_t1" != "$(cw_fingerprint)" ] && echo 1 || echo 0)"
+fp_t2=$(cw_fingerprint); printf 'a lot of write-ahead log' > "$CW_TIVI-wal"
+check "fingerprint: TiviMate's -wal file growing doesn't change it" "$fp_t2" "$(cw_fingerprint)"
+rm -f "$CW_TIVI" "$CW_TIVI-wal"
+check "fingerprint: a covered app that isn't installed adds nothing" "$(printf 'one more title' > "$CW_NUVIO"; cw_fingerprint)" "$(cw_fingerprint)"
+
+# through the 15-second check: a new Nuvio title is a "title" run, a Nuvio position save is a "minute" run
+reset_hist; printf 'one' > "$CW_NUVIO"; cw_history_check
+check "files: the first look only records" "0 1" "$CW_DUE $([ -n "$CW_FP" ] && echo 1 || echo 0)"
+old_look; CW_TICK=1015; cw_history_check
+check "files: nothing saved since: nothing" 0 "$CW_DUE"
+printf 'one more title' > "$CW_NUVIO"; saved; CW_TICK=1030; cw_history_check
+check "files: Nuvio grew (a new title): a title run" "1 title" "$CW_DUE $CW_REASON"
+reset_hist; printf 'one' > "$CW_NUVIO"; cw_history_check; printf 'two' > "$CW_NUVIO"; saved; CW_TICK=1015; cw_history_check
+check "files: Nuvio saved at the same size (a position): only noted" "0 1" "$CW_DUE $CW_POS_MOVED"
+CW_TICK=1300; cw_history_check
+check "files: and 5 minutes after the last run: a minute run" "1 minute" "$CW_DUE $CW_REASON"
+rm -f "$CW_NUVIO"
+CW_STREMIO="$TMP/core.xml"
+unset -f stat
 
 # mode a and the master switch never ask
 reset_hist; cw_history_check; saved; next_episode; PREF_MODE=a; CW_TICK=1015; cw_history_check

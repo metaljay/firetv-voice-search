@@ -481,6 +481,8 @@ install_tile() {
 CWDIR=/data/data/$PKG/files/cw          # the helper's working folder (owned by the app)
 CW_DEX="$MODDIR/cw.dex"                 # the root helper: runs once, then exits
 CW_STREMIO=/data/data/com.stremio.one/shared_prefs/core.xml
+CW_NUVIO=/data/data/com.nuvio.tv/files/datastore/watch_progress_recent_preferences.preferences_pb
+CW_TIVI=/data/data/ar.tvplayer.tv/databases/TvPlayer.db   # TiviMate's database (WAL: its news lands in the -wal file first)
 CW_TICK=0          # seconds since the loop began (counted in calls, so a clock jump can't confuse it)
 CW_DUE=0           # 1: the home screen's row should be brought up to date
 CW_REASON=""       # why (see cw_due)
@@ -523,12 +525,15 @@ cw_take_request() {
     [ "$_cw_r" = wake ] && CW_NEXT=$((CW_TICK + 45))
 }
 
-# The covered apps' history files. Build 2 adds its apps to these two functions, one line each.
+# The covered apps' history files (SmartTube's and WuPlay's join the two lists below, one line each).
 # Has one of them been written since the marker was touched? (the shell's own "-nt": no new program)
 cw_history_changed() {
-    [ -f "$CW_STREMIO" ] || return 1
-    # busybox's "-nt" is false when the marker does not exist yet, so a missing marker means "never looked"
-    [ ! -e "$CW_HIST_MARK" ] || [ "$CW_STREMIO" -nt "$CW_HIST_MARK" ]
+    for _cw_f in "$CW_STREMIO" "$CW_NUVIO" "$CW_TIVI" "$CW_TIVI-wal"; do
+        [ -f "$_cw_f" ] || continue
+        # busybox's "-nt" is false when the marker does not exist yet, so a missing marker means "never looked"
+        if [ ! -e "$CW_HIST_MARK" ] || [ "$_cw_f" -nt "$CW_HIST_MARK" ]; then return 0; fi
+    done
+    return 1
 }
 
 # A cheap fingerprint of which episode each title is on (not how far in): the ids and episode ids
@@ -538,11 +543,27 @@ cw_history_changed() {
 # search, about six times cheaper on the stick (40 ms instead of 250 ms on a 370 kB file), and
 # the cost is paid on every save while something plays. Magisk's own tools, when present (the
 # system's tr is much slower).
+# Nuvio's file and TiviMate's database are folded in by their size only (not their dates): Nuvio
+# rewrites its file every few seconds while something plays, and TiviMate's news lands in its -wal
+# file, so a date would look like a new title each time. A new title or episode makes Nuvio's file
+# grow; a TiviMate channel change leaves the sizes alone and counts as "position moved" (a minute
+# run, at most every 5 minutes; the main trigger is the screen going off anyway). One stat, and
+# only when cw_history_changed has said a file was saved.
 cw_fingerprint() {
-    [ -f "$CW_STREMIO" ] || { echo none | cksum; return 0; }
     _cw_b=""
     [ -x "$BB" ] && _cw_b=$BB
-    $_cw_b tr '&' '\n' < "$CW_STREMIO" 2>/dev/null | $_cw_b grep -F -A2 -e 'quot;video_id' -e 'quot;_id' | $_cw_b sort | $_cw_b cksum
+    _cw_sz=""
+    for _cw_f in "$CW_NUVIO" "$CW_TIVI"; do
+        [ -f "$_cw_f" ] && _cw_sz="$_cw_sz $_cw_f"
+    done
+    {
+        if [ -f "$CW_STREMIO" ]; then
+            $_cw_b tr '&' '\n' < "$CW_STREMIO" 2>/dev/null | $_cw_b grep -F -A2 -e 'quot;video_id' -e 'quot;_id' | $_cw_b sort
+        else
+            echo none
+        fi
+        [ -n "$_cw_sz" ] && stat -c '%n %s' $_cw_sz 2>/dev/null
+    } | cksum
 }
 
 # Every 15 seconds, in mode b only: did a covered app save its history since the last look?
