@@ -41,6 +41,15 @@ public final class TiviMateReader {
         List<Map<String, Object>> query(String sql, String[] args) throws Exception;
     }
 
+    /**
+     * May the database be opened? Only if its two journal files already exist (TiviMate has it open).
+     * Opening a write-ahead database without them would make root create them, with the wrong owner
+     * and label, in another app's folder; so then TiviMate is skipped for this run.
+     */
+    public static boolean canOpen(java.io.File db) {
+        return db.isFile() && new java.io.File(db.getPath() + "-wal").isFile() && new java.io.File(db.getPath() + "-shm").isFile();
+    }
+
     /** Is this one of the fixed statements? The Android side refuses everything else. */
     public static boolean allowed(String sql) {
         return CHANNELS.equals(sql) || MOVIES.equals(sql) || SERIES.equals(sql) || EPISODE.equals(sql);

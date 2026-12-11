@@ -185,6 +185,16 @@ public class CwAppsTest {
         CwKit.check("tivimate: the Android side holds no SQL of its own and opens read only",
                 !src.contains("select ") && !src.contains("playlist") && src.contains("open_readonly") && !src.contains("open_readwrite"));
 
+        File td = Files.createTempDirectory("tivi").toFile();
+        File tdb0 = new File(td, "TvPlayer.db");
+        CwKit.check("tivimate: no database file: not opened", !TiviMateReader.canOpen(tdb0));
+        Files.write(tdb0.toPath(), new byte[] {1});
+        CwKit.check("tivimate: database without its journal files: not opened (root would create them)", !TiviMateReader.canOpen(tdb0));
+        Files.write(new File(td, "TvPlayer.db-wal").toPath(), new byte[] {1});
+        CwKit.check("tivimate: only the -wal file: not opened", !TiviMateReader.canOpen(tdb0));
+        Files.write(new File(td, "TvPlayer.db-shm").toPath(), new byte[] {1});
+        CwKit.check("tivimate: both journal files there: opened", TiviMateReader.canOpen(tdb0));
+
         FakeDb db = new FakeDb();
         db.channels.add(channel(1, "Test Channel 1", null, "http://logo.example.invalid/1.png", Long.valueOf(NOW - 5 * H), Long.valueOf(1), Long.valueOf(0), null));
         db.channels.add(channel(2, "Test Channel 2", "My Two", "https://logo.example.invalid/2.png", Long.valueOf(NOW - 2 * H), Long.valueOf(1), Long.valueOf(0), Long.valueOf(0)));

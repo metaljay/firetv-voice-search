@@ -54,14 +54,13 @@ public final class Main {
         }
         SqlStore store = null;
         SqlTivi tivi = null;
-        String tiviPath = null;
         try {
             Runner.Env e = new Runner.Env();
             e.prefs = new File(opt(args, "prefs", APP + "/shared_prefs/voice_search.xml"));
             e.stremioCore = new File(opt(args, "core", STREMIO_CORE));
             e.nuvioProgress = new File(opt(args, "nuvio", NUVIO_PROGRESS));
-            tiviPath = opt(args, "tivimate", TIVIMATE_DB);
-            if (new File(tiviPath).isFile()) {
+            String tiviPath = opt(args, "tivimate", TIVIMATE_DB);
+            if (TiviMateReader.canOpen(new File(tiviPath))) {
                 tivi = new SqlTivi(tiviPath);
                 e.tivimate = tivi;
             }
@@ -103,9 +102,6 @@ public final class Main {
             }
         }
         fixOwners(dbPath);
-        // TiviMate's database is only ever read, but opening a write-ahead database can leave its two
-        // side files behind: give them back to TiviMate's own user if so
-        if (tiviPath != null) fixOwners(tiviPath);
         System.out.println("cw: " + line + " wall=" + (System.currentTimeMillis() - t0) + "ms cpu=" + android.os.Process.getElapsedCpuTime()
                 + "ms peak=" + peakKb() + "kB pss=" + pssKb() + "kB"
                 + (artSeconds > 0 ? " art=" + artSeconds : ""));
