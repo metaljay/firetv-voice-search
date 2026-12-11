@@ -43,6 +43,10 @@ public final class WatchItem {
     public int year;
     /** For a finished episode: what comes next. Null if there is nothing after it. */
     public WatchItem next;
+    /** How much watched counts as finished (Stremio 95%, Nuvio 90%). */
+    public double finishAt = 0.95;
+    /** True if the card may be drawn as the title on a plain background when there is no picture at all (TiviMate). */
+    public boolean plainArt;
     /** True for the card that stands for "the next episode" (position 0). */
     public boolean nextUp;
     /** True when the next episode could not be looked up (offline), so the finished one is shown instead. */
@@ -56,8 +60,8 @@ public final class WatchItem {
         return durationMs > 0 ? (double) positionMs / (double) durationMs : 0;
     }
 
-    /** Watched to 95% or more. */
-    public boolean finished() { return durationMs > 0 && fraction() >= 0.95; }
+    /** Watched to {@link #finishAt} or more. */
+    public boolean finished() { return durationMs > 0 && fraction() >= finishAt; }
 
     /** The same title in every version: the opaque id used in cards, the index and the removed list. */
     public String cardId() { return cardId(app, itemId); }
@@ -80,6 +84,7 @@ public final class WatchItem {
         c.season = season; c.episode = episode; c.episodeTitle = episodeTitle;
         c.positionMs = positionMs; c.durationMs = durationMs; c.lastWatchedMs = lastWatchedMs;
         c.posterUrl = posterUrl; c.backdropUrl = backdropUrl; c.logoUrl = logoUrl; c.art = art; c.year = year;
+        c.finishAt = finishAt; c.plainArt = plainArt;
         c.next = next; c.nextUp = nextUp; c.nextUnknown = nextUnknown;
         c.launch = new LinkedHashMap<String, Object>(launch);
         return c;

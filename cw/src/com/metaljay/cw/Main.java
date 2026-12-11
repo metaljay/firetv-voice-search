@@ -23,9 +23,11 @@ public final class Main {
     static final String APP = "/data/data/com.metaljay.stremiovoice";
     static final String HOME_DB = "/data/data/com.amazon.tv.launcher/databases/mbcache.db";
     static final String STREMIO_CORE = "/data/data/com.stremio.one/shared_prefs/core.xml";
+    static final String NUVIO_PROGRESS = "/data/data/com.nuvio.tv/files/datastore/watch_progress_recent_preferences.preferences_pb";
+    static final String TIVIMATE_DB = "/data/data/ar.tvplayer.tv/databases/TvPlayer.db";
 
     /**
-     * For tests on the stick only: --db, --prefs, --core and --cwdir point the run at copies, and
+     * For tests on the stick only: --db, --prefs, --core, --nuvio, --tivimate and --cwdir point the run at copies, and
      * --nosignal sends nothing. Without them the real paths are used.
      */
     static String opt(String[] args, String name, String dflt) {
@@ -51,10 +53,19 @@ public final class Main {
             return;
         }
         SqlStore store = null;
+        SqlTivi tivi = null;
+        String tiviPath = null;
         try {
             Runner.Env e = new Runner.Env();
             e.prefs = new File(opt(args, "prefs", APP + "/shared_prefs/voice_search.xml"));
             e.stremioCore = new File(opt(args, "core", STREMIO_CORE));
+            e.nuvioProgress = new File(opt(args, "nuvio", NUVIO_PROGRESS));
+            tiviPath = opt(args, "tivimate", TIVIMATE_DB);
+            if (new File(tiviPath).isFile()) {
+                tivi = new SqlTivi(tiviPath);
+                e.tivimate = tivi;
+            }
+            e.available = availableApps();
             e.cwDir = new File(opt(args, "cwdir", APP + "/files/cw"));
             e.clear = "clear".equals(cmd);
             e.now = System.currentTimeMillis();
@@ -86,15 +97,79 @@ public final class Main {
             line = "state=error reason=" + t.getClass().getSimpleName();
             code = 1;
         } finally {
+            if (tivi != null) tivi.close();
             if (store != null) {
                 try { store.close(); } catch (Throwable ignored) { /* nothing to do */ }
             }
         }
         fixOwners(dbPath);
+        // TiviMate's database is only ever read, but opening a write-ahead database can leave its two
+        // side files behind: give them back to TiviMate's own user if so
+        if (tiviPath != null) fixOwners(tiviPath);
         System.out.println("cw: " + line + " wall=" + (System.currentTimeMillis() - t0) + "ms cpu=" + android.os.Process.getElapsedCpuTime()
                 + "ms peak=" + peakKb() + "kB pss=" + pssKb() + "kB"
                 + (artSeconds > 0 ? " art=" + artSeconds : ""));
         System.exit(code);
+    }
+
+    /**
+     * The covered apps that are installed AND enabled right now, asked of the package manager (the
+     * owner keeps test apps switched off with "pm disable-user", and a card that can't open is worse
+     * than none). If the package manager can't be asked, falls back to "pm list packages -e"; if that
+     * fails too, no app counts (no cards) rather than guessing.
+     */
+    static java.util.Set<String> availableApps() {
+        java.util.Set<String> out = new java.util.HashSet<String>();
+        java.util.Set<String> enabled = null;
+        Object pm = null;
+        try {
+            Object binder = Class.forName("android.os.ServiceManager").getMethod("getService", String.class).invoke(null, "package");
+            pm = Class.forName("android.content.pm.IPackageManager$Stub").getMethod("asInterface", android.os.IBinder.class).invoke(null, binder);
+        } catch (Throwable t) {
+            pm = null;
+        }
+        for (String app : Config.APPS) {
+            String pkg = Config.packageOf(app);
+            Boolean on = pm == null ? null : appEnabled(pm, pkg);
+            if (on == null) {
+                if (enabled == null) enabled = enabledByShell();
+                on = Boolean.valueOf(enabled.contains(pkg));
+            }
+            if (on.booleanValue()) out.add(app);
+        }
+        return out;
+    }
+
+    /** True: installed and enabled. False: not installed, or switched off. Null: couldn't ask. */
+    private static Boolean appEnabled(Object pm, String pkg) {
+        try {
+            for (java.lang.reflect.Method m : pm.getClass().getMethods()) {
+                if (m.getName().equals("getApplicationInfo") && m.getParameterTypes().length == 3) {
+                    Class<?>[] p = m.getParameterTypes();
+                    Object flags = p[1] == long.class ? (Object) Long.valueOf(0) : (Object) Integer.valueOf(0);
+                    Object ai = m.invoke(pm, pkg, flags, Integer.valueOf(0));
+                    return Boolean.valueOf(ai != null && ((android.content.pm.ApplicationInfo) ai).enabled);
+                }
+            }
+        } catch (Throwable t) {
+            return null;
+        }
+        return null;
+    }
+
+    private static java.util.Set<String> enabledByShell() {
+        java.util.Set<String> out = new java.util.HashSet<String>();
+        try {
+            Process pr = new ProcessBuilder("pm", "list", "packages", "-e").redirectErrorStream(true).start();
+            try (BufferedReader r = new BufferedReader(new java.io.InputStreamReader(pr.getInputStream()))) {
+                String l;
+                while ((l = r.readLine()) != null) if (l.startsWith("package:")) out.add(l.substring(8).trim());
+            }
+            pr.waitFor();
+        } catch (Exception ignored) {
+            out.clear();
+        }
+        return out;
     }
 
     /** Peak memory of this run (VmHWM), in kB; -1 if unreadable. */

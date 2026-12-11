@@ -45,19 +45,22 @@ final class ArtComposer implements Art.Maker {
         Fetched logo = backdrop.bitmap != null ? fetch(it.logoUrl) : null;
         // the poster is only the fallback for a background that isn't there (or didn't come)
         Fetched poster = backdrop.bitmap == null ? fetch(it.posterUrl) : null;
-        String plan = Art.plan(logo != null && logo.bitmap != null, backdrop.bitmap != null, poster != null && poster.bitmap != null);
+        String plan = Art.plan(logo != null && logo.bitmap != null, backdrop.bitmap != null, poster != null && poster.bitmap != null, it.plainArt);
         if (Art.NONE.equals(plan)) {
             boolean failed = Art.FAILED.equals(backdrop.status) || (poster != null && Art.FAILED.equals(poster.status));
             return Art.nothingDrawn(haveProvisional ? DIR_READ + "/" + tmpName : null, failed);
         }
         boolean provisional = Art.provisional(backdrop.status, logo == null ? null : logo.status);
+        // a plain card is provisional while a picture it could have had failed to download
+        if (Art.PLAIN.equals(plan) && poster != null && Art.FAILED.equals(poster.status)) provisional = true;
         // a retry that did no better must not replace a better provisional picture (text over the
         // background art beats a poster on a blur)
-        if (provisional && haveProvisional && Art.POSTER.equals(plan)) return new Art.Made(DIR_READ + "/" + tmpName, true, true);
+        if (provisional && haveProvisional && (Art.POSTER.equals(plan) || Art.PLAIN.equals(plan))) return new Art.Made(DIR_READ + "/" + tmpName, true, true);
 
         Bitmap card = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888);
         Canvas c = new Canvas(card);
         if (Art.POSTER.equals(plan)) drawPoster(c, poster.bitmap);
+        else if (Art.PLAIN.equals(plan)) drawPlain(c, it.title);
         else drawBackdrop(c, backdrop.bitmap, logo == null ? null : logo.bitmap, it.title);
         String label = Art.label(it);
         if (label != null) drawLabel(c, label);
@@ -126,6 +129,22 @@ final class ArtComposer implements Art.Maker {
         }
     }
 
+    private static void drawPlain(Canvas c, String title) {
+        Paint g = new Paint();
+        g.setShader(new LinearGradient(0, 0, W, H, 0xFF1B2437, 0xFF0A0F1C, Shader.TileMode.CLAMP));
+        c.drawRect(0, 0, W, H, g);
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        p.setColor(0xFFFFFFFF);
+        p.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+        p.setTextSize(64);
+        List<String> lines = Art.wrap(title, 20);
+        float y = H / 2f + 22 - (lines.size() - 1) * 40;
+        for (String l : lines) {
+            c.drawText(l, (W - p.measureText(l)) / 2f, y, p);
+            y += 80;
+        }
+    }
+
     private static void drawPoster(Canvas c, Bitmap poster) {
         // a blurred copy: shrink hard, then stretch back out smoothly
         Bitmap tiny = Bitmap.createScaledBitmap(poster, 12, 16, true);
@@ -172,7 +191,9 @@ final class ArtComposer implements Art.Maker {
      * No address at all counts as missing.
      */
     static Fetched fetch(String url) {
-        if (url == null || !url.startsWith("https://")) return new Fetched(null, Art.MISSING);
+        // https only, except that TiviMate's channel logos come from whatever host the list names (http too);
+        // the picture is only drawn into our own file, never passed on as an address
+        if (url == null || !(url.startsWith("https://") || url.startsWith("http://"))) return new Fetched(null, Art.MISSING);
         HttpURLConnection conn = null;
         try {
             conn = (HttpURLConnection) new URL(url).openConnection();

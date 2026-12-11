@@ -25,6 +25,13 @@ public final class Runner {
     public static final class Env {
         public File prefs;          // shared_prefs/voice_search.xml
         public File stremioCore;    // Stremio's shared_prefs/core.xml
+        public File nuvioProgress;  // Nuvio's files/datastore/watch_progress_recent_preferences.preferences_pb
+        public TiviMateReader.Db tivimate;   // TiviMate's database, read only (opened on first use); null: not there
+        /**
+         * Apps that are installed AND enabled right now (app codes). An app not in it gets no card and its
+         * files are not read. Null: no check (tests). Decided by the caller (Main asks the package manager).
+         */
+        public java.util.Set<String> available;
         public File cwDir;          // files/cw (the add-on's private working folder)
         public long now;
         public Engine.Meta meta;    // null: no next-episode lookups
@@ -55,16 +62,34 @@ public final class Runner {
 
         Map<String, Long> removed = readRemoved(new File(e.cwDir, "removed.json"), e.now);
         List<WatchItem> items = new ArrayList<WatchItem>();
-        String readNote = "";
-        if (master && cfg.appOn(WatchItem.STREMIO) && e.stremioCore != null && e.stremioCore.isFile()) {
+        StringBuilder notes = new StringBuilder();
+        // An app is read only if its switch is on and it is installed and enabled; a reader that fails costs that app's cards only.
+        if (wanted(e, cfg, master, WatchItem.STREMIO) && e.stremioCore != null && e.stremioCore.isFile()) {
             try {
                 items.addAll(StremioReader.readFile(e.stremioCore));
             } catch (IOException | RuntimeException ex) {
-                readNote = "Stremio's history couldn't be read";
+                note(notes, "Stremio's history couldn't be read");
             }
         }
+        if (wanted(e, cfg, master, WatchItem.NUVIO) && e.nuvioProgress != null && e.nuvioProgress.isFile()
+                && !Files.isSymbolicLink(e.nuvioProgress.toPath())) {
+            try {
+                items.addAll(NuvioReader.readFile(e.nuvioProgress));
+            } catch (IOException | RuntimeException ex) {
+                note(notes, "Nuvio's history couldn't be read");
+            }
+        }
+        if (wanted(e, cfg, master, WatchItem.TIVIMATE) && e.tivimate != null) {
+            try {
+                items.addAll(TiviMateReader.read(e.tivimate));
+            } catch (RuntimeException ex) {
+                note(notes, "TiviMate's history couldn't be read");
+            }
+        }
+        // SmartTube and WuPlay: their readers join here when their histories have been looked at.
+        String readNote = notes.toString();
         if (!items.isEmpty() && e.meta != null) Engine.resolveNext(items, e.now, e.meta);
-        List<WatchItem> picks = master ? CardPicker.pick(items, removed, e.now) : new ArrayList<WatchItem>();
+        List<WatchItem> picks = master ? CardPicker.pick(items, removed, e.now, e.available) : new ArrayList<WatchItem>();
 
         if (e.art != null) {
             File artFile = new File(e.cwDir, "art.json");
@@ -134,6 +159,15 @@ public final class Runner {
         }
         writeStatus(e, out);
         return out;
+    }
+
+    private static boolean wanted(Env e, Config cfg, boolean master, String app) {
+        return master && cfg.appOn(app) && (e.available == null || e.available.contains(app));
+    }
+
+    private static void note(StringBuilder sb, String s) {
+        if (sb.length() > 0) sb.append("; ");
+        sb.append(s);
     }
 
     // ---------------------------------------------------------------- files

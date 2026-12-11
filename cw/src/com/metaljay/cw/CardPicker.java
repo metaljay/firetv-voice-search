@@ -35,7 +35,16 @@ public final class CardPicker {
      * @return the cards to show, newest first. Items may be replaced by copies (for "next episode").
      */
     public static List<WatchItem> pick(List<WatchItem> items, Map<String, Long> removedAt, long now) {
-        List<WatchItem> sorted = new ArrayList<WatchItem>(items);
+        return pick(items, removedAt, now, null);
+    }
+
+    /**
+     * As above, but only for apps that are installed and enabled right now ({@code available}: app codes;
+     * null means every app). A card for an app that can't be opened is worse than none.
+     */
+    public static List<WatchItem> pick(List<WatchItem> items, Map<String, Long> removedAt, long now, Set<String> available) {
+        List<WatchItem> sorted = new ArrayList<WatchItem>();
+        for (WatchItem it : items) if (available == null || available.contains(it.app)) sorted.add(it);
         Collections.sort(sorted, new Comparator<WatchItem>() {
             @Override public int compare(WatchItem a, WatchItem b) {
                 return a.lastWatchedMs == b.lastWatchedMs ? 0 : (a.lastWatchedMs > b.lastWatchedMs ? -1 : 1);

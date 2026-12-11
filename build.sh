@@ -36,7 +36,7 @@ APP_SRC=app/src
 # compile them; SqlStore, AndroidSignal and Main touch the stick and are only built into cw.dex.
 CW_SRC=cw/src/com/metaljay/cw
 CW_PURE=""
-for f in Smile Json WatchItem CardPicker StremioReader NextEpisode Card RowWriter Store SetupCheck Engine Config NextCache Cinemeta Art Runner; do
+for f in Smile Json WatchItem CardPicker StremioReader NuvioReader TiviMateReader NextEpisode Card RowWriter Store SetupCheck Engine Config NextCache Cinemeta Art Runner; do
     CW_PURE="$CW_PURE $CW_SRC/$f.java"
 done
 KEYSTORE=debug.keystore
@@ -63,7 +63,7 @@ run_tests() {
         "$APP_SRC/com/metaljay/stremiovoice/ReportBuilder.java" \
         $APP_SRC/com/metaljay/stremiovoice/CardTarget.java $APP_SRC/com/metaljay/stremiovoice/CwStatus.java test/CwAppTest.java \
         $CW_PURE test/CwKit.java test/CwSmileTest.java test/CwPickerTest.java test/CwReaderTest.java \
-        test/CwRowTest.java test/CwRunnerTest.java test/CwMiscTest.java test/CwArtTest.java \
+        test/CwRowTest.java test/CwRunnerTest.java test/CwMiscTest.java test/CwArtTest.java test/CwAppsTest.java \
         tile/src/com/metaljay/voicesearchtile/DeviceSupport.java test/DeviceSupportTest.java \
         test/RedactorTest.java test/ReportBuilderTest.java \
         test/QueryCleanerTest.java test/TargetsTest.java test/ResultRankerTest.java \
@@ -81,7 +81,7 @@ run_tests() {
     "$JAVA" -cp build/test-classes RedactorTest
     "$JAVA" -cp build/test-classes ReportBuilderTest
     "$JAVA" -cp build/test-classes DeviceSupportTest
-    for t in CwSmileTest CwPickerTest CwReaderTest CwRowTest CwRunnerTest CwMiscTest CwArtTest CwAppTest; do
+    for t in CwSmileTest CwPickerTest CwReaderTest CwRowTest CwRunnerTest CwMiscTest CwArtTest CwAppTest CwAppsTest; do
         "$JAVA" -cp build/test-classes "$t"
     done
     echo "== Accessibility-list tests (plain sh)"

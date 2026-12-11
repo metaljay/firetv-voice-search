@@ -18,6 +18,16 @@ public final class Config {
         WatchItem.STREMIO, WatchItem.NUVIO, WatchItem.SMARTTUBE, WatchItem.TIVIMATE, WatchItem.WUPLAY
     };
 
+    /** The package each covered app is installed as. */
+    public static String packageOf(String app) {
+        if (WatchItem.STREMIO.equals(app)) return "com.stremio.one";
+        if (WatchItem.NUVIO.equals(app)) return "com.nuvio.tv";
+        if (WatchItem.SMARTTUBE.equals(app)) return "org.smarttube.stable";
+        if (WatchItem.TIVIMATE.equals(app)) return "ar.tvplayer.tv";
+        if (WatchItem.WUPLAY.equals(app)) return "app.wuplay.androidtv";
+        return null;
+    }
+
     private final Map<String, String> values;
 
     Config(Map<String, String> v) { values = v; }

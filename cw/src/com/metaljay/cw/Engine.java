@@ -70,6 +70,7 @@ public final class Engine {
         for (WatchItem it : sorted) {
             if (n >= LOOKUPS) break;
             if (it.lastWatchedMs <= 0 || now - it.lastWatchedMs > CardPicker.EXPIRY_MS) continue;
+            if (WatchItem.TIVIMATE.equals(it.app)) continue;   // TiviMate's series have no IMDb id: nothing to look up
             n++;
             if (!it.isSeries() || !it.finished()) continue;
             try {

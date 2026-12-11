@@ -16,6 +16,7 @@ public final class Art {
     public static final String LOGO = "logo";      // background art + the title's logo
     public static final String TEXT = "text";      // background art + the title drawn in letters
     public static final String POSTER = "poster";  // poster on a blurred, darkened copy of itself
+    public static final String PLAIN = "plain";    // the title in letters on a plain dark background (TiviMate: a channel with no logo)
     public static final String NONE = "none";      // nothing to draw from: the card keeps its web address
 
     /** Why a download gave nothing: it isn't there (404 or 410: final), or it went wrong (time-out, other error: try again later). */
@@ -58,9 +59,14 @@ public final class Art {
 
     /** What to draw, given what was actually downloaded. */
     public static String plan(boolean hasLogo, boolean hasBackdrop, boolean hasPoster) {
+        return plan(hasLogo, hasBackdrop, hasPoster, false);
+    }
+
+    /** As above; {@code plainOk}: with nothing downloaded, draw the title on a plain background instead of giving up. */
+    public static String plan(boolean hasLogo, boolean hasBackdrop, boolean hasPoster, boolean plainOk) {
         if (hasBackdrop) return hasLogo ? LOGO : TEXT;
         if (hasPoster) return POSTER;
-        return NONE;
+        return plainOk ? PLAIN : NONE;
     }
 
     /**
