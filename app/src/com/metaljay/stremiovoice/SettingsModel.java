@@ -35,6 +35,22 @@ public final class SettingsModel {
     static final String CW_APP_PREFIX = "cw_app_";
 
     /**
+     * The packages that count as there: installed AND switched on. A disabled app (for example one
+     * hidden with {@code pm disable-user}) is treated exactly like a missing one, so it gets no tile and is
+     * never the default or a "... on <app>" target. Re-enable it and it counts again.
+     *
+     * @param enabledByPackage every package found on the stick, mapped to whether it is enabled
+     */
+    public static Set<String> usablePackages(Map<String, Boolean> enabledByPackage) {
+        Set<String> out = new HashSet<>();
+        if (enabledByPackage == null) return out;
+        for (Map.Entry<String, Boolean> e : enabledByPackage.entrySet()) {
+            if (e.getKey() != null && Boolean.TRUE.equals(e.getValue())) out.add(e.getKey());
+        }
+        return out;
+    }
+
+    /**
      * The tiles: every supported app that is installed, in the fixed order of {@link Targets#ALL},
      * then Amazon search, which is always there (it is part of the stick). The one the voice button
      * would search in is marked. A saved choice that isn't installed any more falls back as it does

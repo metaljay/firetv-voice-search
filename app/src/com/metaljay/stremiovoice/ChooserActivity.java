@@ -95,10 +95,15 @@ public class ChooserActivity extends Activity {
                 .putString(KEY_ACTIVE_TARGET, t == null ? "none" : t.id).commit();
     }
 
+    /**
+     * True when the app is installed and switched on. A disabled app counts as missing everywhere:
+     * no tile, never the default, and a spoken "... on <app>" falls back as for an app that isn't there.
+     */
     static boolean isInstalled(Context context, String packageName) {
         try {
-            context.getPackageManager().getPackageInfo(packageName, 0);
-            return true;
+            java.util.Map<String, Boolean> one = new java.util.HashMap<>();
+            one.put(packageName, context.getPackageManager().getApplicationInfo(packageName, 0).enabled);
+            return !SettingsModel.usablePackages(one).isEmpty();
         } catch (PackageManager.NameNotFoundException e) {
             return false;
         }

@@ -78,6 +78,26 @@ public class SettingsModelTest {
         for (SettingsModel.Tile t : SettingsModel.tiles("tivimate", installed(S, N, W, T, Y))) if (t.selected) marked++;
         check("exactly one tile is marked", "1", String.valueOf(marked));
 
+        // ----- a disabled app counts as missing -----
+        Map<String, Boolean> onStick = new HashMap<>();
+        onStick.put(S.packageName, true);
+        onStick.put(N.packageName, false);          // installed but disabled (pm disable-user)
+        onStick.put(W.packageName, false);
+        onStick.put(Y.packageName, true);
+        Set<String> usable = SettingsModel.usablePackages(onStick);
+        check("disabled apps are not usable, enabled ones are", "[smarttube, stremio]",
+                sortedIds(usable));
+        check("disabled apps get no tile", "stremio*,smarttube,amazon", tiles("stremio", usable));
+        check("saved app is disabled: falls back as for a missing one", "stremio*,smarttube,amazon", tiles("nuvio", usable));
+        check("saved app is disabled: the search target falls back", "Stremio",
+                Targets.choose("nuvio", usable).name);
+        check("a spoken disabled app is treated as missing", "false", String.valueOf(usable.contains(N.packageName)));
+        onStick.put(N.packageName, true);            // switched back on
+        check("re-enabled comes back", "stremio,nuvio*,smarttube,amazon",
+                tiles("nuvio", SettingsModel.usablePackages(onStick)));
+        check("nothing enabled: Amazon alone", "amazon", tiles("stremio", SettingsModel.usablePackages(new HashMap<String, Boolean>())));
+        check("null map: nothing usable", "[]", SettingsModel.usablePackages(null).toString());
+
         // ----- rows: as few lines as possible, kept even -----
         check("rows for 1", "[1]", sizes(1));
         check("rows for 2", "[2]", sizes(2));
@@ -151,6 +171,19 @@ public class SettingsModelTest {
 
         System.out.println(failures == 0 ? "All settings-screen cases pass." : failures + " settings-screen case(s) FAILED.");
         System.exit(failures == 0 ? 0 : 1);
+    }
+
+    private static String sortedIds(Set<String> packages) {
+        List<String> ids = new ArrayList<>();
+        for (String p : packages) {
+            if (p.equals(Targets.STREMIO.packageName)) ids.add("stremio");
+            else if (p.equals(Targets.SMARTTUBE.packageName)) ids.add("smarttube");
+            else if (p.equals(Targets.NUVIO.packageName)) ids.add("nuvio");
+            else if (p.equals(Targets.WUPLAY.packageName)) ids.add("wuplay");
+            else ids.add(p);
+        }
+        Collections.sort(ids);
+        return ids.toString();
     }
 
     private static List<String> sorted(List<String> l) {
