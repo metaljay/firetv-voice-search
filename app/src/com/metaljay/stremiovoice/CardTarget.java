@@ -13,6 +13,9 @@ import java.util.zip.Deflater;
  * press time, so the right episode and the last-used stream are used even if the card on screen is
  * a version behind. Pure Java (no Android classes), so it runs in the plain-Java tests.
  *
+ * Nuvio: its title link (nuvio://movie|series/&lt;imdb id&gt;), started the way Voice Search's own results
+ * screen starts it (see {@link #freshStart}). TiviMate: no link exists, the app is just opened.
+ *
  * Stremio: its player link with the last-used stream (Stremio carries on from where it was, as it
  * does from its own Continue Watching), else the title's page.
  */
@@ -25,7 +28,36 @@ public final class CardTarget {
         if (entry == null) return null;
         String app = Json.str(entry.get("app"));
         if ("stremio".equals(app)) return stremio(entry);
+        if ("nuvio".equals(app)) return nuvio(entry);
         return null;
+    }
+
+    /** TiviMate has no deep link: a card for it only opens the app. */
+    public static boolean openOnly(Map<String, Object> entry) {
+        return entry != null && "tivimate".equals(Json.str(entry.get("app")));
+    }
+
+    /** The app a link must go to, or null to let Android choose (Stremio's own links, as before). */
+    public static String packageFor(Map<String, Object> entry) {
+        if (entry == null) return null;
+        String app = Json.str(entry.get("app"));
+        if ("stremio".equals(app)) return null;
+        Targets.Target t = Targets.byId(app);
+        return t == null ? null : t.packageName;
+    }
+
+    /** Start the app on a fresh task (Nuvio keeps showing the title it was on otherwise): the same rule as the results screen. */
+    public static boolean freshStart(Map<String, Object> entry) {
+        if (entry == null) return false;
+        Targets.Target t = Targets.byId(Json.str(entry.get("app")));
+        return t != null && Targets.freshStartForTitle(t);
+    }
+
+    static String nuvio(Map<String, Object> entry) {
+        String id = Json.str(entry.get("itemId"));
+        if (id == null || id.isEmpty()) return null;
+        // the same link the results screen uses; the owner is testing whether nuvio://detail/{type}/{id} is better
+        return Targets.titleLink(Targets.NUVIO, "series".equals(Json.str(entry.get("type"))) ? "series" : "movie", id);
     }
 
     static String stremio(Map<String, Object> entry) {

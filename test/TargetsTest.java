@@ -26,6 +26,18 @@ public class TargetsTest {
         return t == null ? "none" : t.name;
     }
 
+    private static void checkS(String label, String expected, String actual) {
+        boolean ok = expected.equals(actual);
+        if (!ok) failures++;
+        System.out.println((ok ? "PASS " : "FAIL ") + label + " -> " + actual);
+    }
+
+    static String ids(java.util.List<Targets.Target> l) {
+        java.util.List<String> out = new java.util.ArrayList<>();
+        for (Targets.Target t : l) out.add(t.id);
+        return out.toString();
+    }
+
     public static void main(String[] args) {
         String stremio = Targets.STREMIO.packageName;
         String nuvio = Targets.NUVIO.packageName;
@@ -168,6 +180,13 @@ public class TargetsTest {
                 && "com.amazon.tv.launcher".equals(launcher) && "amazon".equals(Targets.AMAZON.id);
         if (!amz) failures++;
         System.out.println((amz ? "PASS " : "FAIL ") + "Amazon search entry");
+
+        // Continue Watching: one switch per covered app, only for apps that are installed
+        String[] covered = {"stremio", "nuvio", "tivimate"};
+        checkS("cw switches: only the installed ones, in order", "[stremio, tivimate]",
+                ids(Targets.coveredInstalled(covered, installed(stremio, "ar.tvplayer.tv"))));
+        checkS("cw switches: none installed, none shown", "[]", ids(Targets.coveredInstalled(covered, installed(launcher))));
+        checkS("cw switches: an unknown app id is ignored", "[nuvio]", ids(Targets.coveredInstalled(new String[] {"zzz", "nuvio"}, installed(nuvio))));
 
         System.out.println(failures == 0 ? "All target cases pass." : failures + " target case(s) FAILED.");
         System.exit(failures == 0 ? 0 : 1);

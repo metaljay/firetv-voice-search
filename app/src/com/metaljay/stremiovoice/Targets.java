@@ -207,6 +207,19 @@ public final class Targets {
         return null;
     }
 
+    /**
+     * The covered apps (Continue Watching) that are installed, in the given order: one settings
+     * switch each. An app that isn't installed has no switch.
+     */
+    public static List<Target> coveredInstalled(String[] covered, Collection<String> installedPackages) {
+        List<Target> out = new ArrayList<>();
+        for (String id : covered) {
+            Target t = byId(id);
+            if (t != null && installedPackages.contains(t.packageName)) out.add(t);
+        }
+        return out;
+    }
+
     /** The link that opens one title, for PICK_LIST apps. Type is "movie" or "series". */
     public static String titleLink(Target target, String type, String imdbId) {
         if (target == NUVIO) return "nuvio://" + type + "/" + imdbId;

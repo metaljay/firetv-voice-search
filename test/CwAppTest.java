@@ -57,6 +57,22 @@ public class CwAppTest {
         Map<String, Object> bare = entry("{\"app\":\"stremio\",\"type\":\"movie\",\"itemId\":\"tt2\",\"videoId\":\"tt2\",\"nextUp\":false,\"launch\":{\"type\":\"movie\"}}");
         CwKit.eq("no stream saved: the title's page", "stremio:///detail/movie/tt2", CardTarget.link(bare));
 
+        // Nuvio: the title link the results screen uses, started on a fresh task and sent to Nuvio itself
+        Map<String, Object> nv = entry("{\"app\":\"nuvio\",\"type\":\"series\",\"itemId\":\"tt0000011\",\"videoId\":\"tt0000011:1:2\"}");
+        CwKit.eq("nuvio: a series opens its series link", "nuvio://series/tt0000011", CardTarget.link(nv));
+        CwKit.eq("nuvio: a film opens its movie link", "nuvio://movie/tt0000012", CardTarget.link(entry("{\"app\":\"nuvio\",\"type\":\"movie\",\"itemId\":\"tt0000012\"}")));
+        CwKit.eq("nuvio: goes to Nuvio's own package", "com.nuvio.tv", CardTarget.packageFor(nv));
+        CwKit.check("nuvio: started fresh, as the results screen does", CardTarget.freshStart(nv));
+        CwKit.check("nuvio: no id: nothing", CardTarget.link(entry("{\"app\":\"nuvio\",\"type\":\"movie\"}")) == null);
+        CwKit.check("nuvio: is not an open-only card", !CardTarget.openOnly(nv));
+        CwKit.check("stremio keeps its old way (no package, no fresh start)", CardTarget.packageFor(entry("{\"app\":\"stremio\"}")) == null
+                && !CardTarget.freshStart(entry("{\"app\":\"stremio\"}")));
+        // TiviMate: no link at all, the app is just opened
+        Map<String, Object> tv = entry("{\"app\":\"tivimate\",\"type\":\"channel\",\"itemId\":\"ch:2\"}");
+        CwKit.check("tivimate: no link, open the app", CardTarget.link(tv) == null && CardTarget.openOnly(tv));
+        CwKit.eq("tivimate: its package", "ar.tvplayer.tv", CardTarget.packageFor(tv));
+        CwKit.check("nothing: not open-only", !CardTarget.openOnly(null));
+
         // not enough to go on
         CwKit.check("unknown app: nothing", CardTarget.link(entry("{\"app\":\"zzz\",\"type\":\"movie\",\"itemId\":\"a\"}")) == null);
         CwKit.check("no entry: nothing", CardTarget.link(null) == null);

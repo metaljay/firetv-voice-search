@@ -455,9 +455,7 @@ public class ChooserActivity extends Activity {
             LinearLayout apps = new LinearLayout(this);
             apps.setOrientation(LinearLayout.HORIZONTAL);
             apps.setPadding(dp(24), dp(5), 0, 0);
-            for (final String id : ContinueWatching.COVERED) {
-                final Targets.Target t = Targets.byId(id);
-                if (t == null || !isInstalled(this, t.packageName)) continue;
+            for (Targets.Target t : Targets.coveredInstalled(ContinueWatching.COVERED, installedTargets(this))) {
                 apps.addView(cwAppChip(t));
             }
             if (apps.getChildCount() > 0) box.addView(apps);

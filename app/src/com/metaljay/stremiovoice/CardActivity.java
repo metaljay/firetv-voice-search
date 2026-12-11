@@ -55,6 +55,10 @@ public class CardActivity extends Activity {
     private void open(String card) {
         Map<String, Object> entry = ContinueWatching.lookup(this, card);
         String link = CardTarget.link(entry);
+        if (link == null && CardTarget.openOnly(entry)) {
+            openApp(entry);
+            return;
+        }
         if (link == null) {
             // An old card the index no longer knows (it is being replaced), or an app we can't open directly.
             Toast.makeText(this, "Continue Watching is updating. Try again in a moment.", Toast.LENGTH_LONG).show();
@@ -64,6 +68,28 @@ public class CardActivity extends Activity {
         try {
             Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(link));
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            String pkg = CardTarget.packageFor(entry);
+            if (pkg != null) i.setPackage(pkg);
+            if (CardTarget.freshStart(entry)) i.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK);
+            startActivity(i);
+            Log.i(TAG, "card opened");
+        } catch (ActivityNotFoundException | SecurityException e) {
+            Log.w(TAG, "card could not be opened");
+            Toast.makeText(this, "Couldn't open that.", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    /** An app with no link to a title (TiviMate): just open it, on its own start screen. */
+    private void openApp(Map<String, Object> entry) {
+        String pkg = CardTarget.packageFor(entry);
+        Intent i = pkg == null ? null : getPackageManager().getLeanbackLaunchIntentForPackage(pkg);
+        if (i == null && pkg != null) i = getPackageManager().getLaunchIntentForPackage(pkg);
+        if (i == null) {
+            Toast.makeText(this, "Couldn't open that.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try {
             startActivity(i);
             Log.i(TAG, "card opened");
         } catch (ActivityNotFoundException | SecurityException e) {
