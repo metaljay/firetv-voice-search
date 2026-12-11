@@ -177,6 +177,10 @@ public class CwAppsTest {
         String shifted = stRecord("1", "Shifted", "FFFFFFFFFFF", 1000, 100000).replace("&vi;FFFFFFFFFFF&vi;", "&vi;x&vi;FFFFFFFFFFF&vi;");
         CwKit.eq("smarttube: the video id is found even if a field has moved", "FFFFFFFFFFF", SmartTubeReader.parse(shifted, mtime).get(0).itemId);
         CwKit.eq("smarttube: title \"null\" is skipped", 0, SmartTubeReader.parse(stRecord("1", "null", "AAAAAAAAAAA", 1000, 100000), mtime).size());
+        // A resumed video: field 2 is "null" and the title is only in field 17 (seen on the stick)
+        String resumed = stRecord("0", "null", "GGGGGGGGGGG", 1000, 100000).replaceFirst("(?s)^((?:[^&]*&vi;){17})null", "$1Resumed Title");
+        List<WatchItem> rs = SmartTubeReader.parse(resumed, mtime);
+        CwKit.check("smarttube: a resumed video's title comes from field 17", rs.size() == 1 && "Resumed Title".equals(rs.get(0).title));
         // the newest file of several accounts is used; its name is never kept
         File sd = Files.createTempDirectory("st").toFile();
         File older = new File(sd, "acct-one" + SmartTubeReader.SUFFIX), newer = new File(sd, "acct-two" + SmartTubeReader.SUFFIX);

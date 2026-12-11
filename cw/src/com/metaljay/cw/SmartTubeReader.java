@@ -76,7 +76,10 @@ public final class SmartTubeReader {
         if (f.length > 3 && VIDEO_ID.matcher(f[3]).matches()) id = f[3];
         for (int i = 1; id == null && i < f.length; i++) if (VIDEO_ID.matcher(f[i]).matches()) id = f[i];
         if (id == null) return null;
+        // A video resumed from elsewhere (a link, our card) is saved with field 2 empty and the title
+        // only in field 17, so look there too
         String title = f.length > 2 ? f[2].trim() : "";
+        if ((title.isEmpty() || title.equals("null")) && f.length > 17) title = f[17].trim();
         if (title.isEmpty() || title.equals("null")) return null;
         WatchItem w = new WatchItem();
         w.app = WatchItem.SMARTTUBE;
