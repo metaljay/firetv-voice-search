@@ -493,6 +493,9 @@ CW_WATCH=0         # 1: the retries for a missing row have run out; look at Amaz
 CW_ART_AT=0        # the tick at which a picture waiting for a retry is due (0: none)
 CW_HELD=0          # the tick at which a due run was first held back by the home screen (0: not held)
 CW_TRIES=0         # runs in a row that found the row missing or failed
+CW_JOURNAL_SAID=0  # 1: the "journal files missing" hold has been logged (once per stretch)
+CW_TIMEOUT_OK=""   # "": not probed yet; 1: this busybox has a usable timeout; 0: it has not
+CW_LIMIT=180       # seconds a helper run may take before it is killed
 CW_HIST_MARK=$UPD/vs_history.mark   # (app's folder, see PREFS_MARK) empty; its date is "the last look at the history files"
 CW_FP=""           # fingerprint of the history at the last look (which episode each title is on)
 CW_FP_NEW=""       # a different fingerprint seen, waiting for its turn (title runs come at most once a minute)
@@ -602,11 +605,14 @@ cw_home_showing() {
 # Gives the helper's working folder the app's owner, and its files too (the helper runs as root).
 cw_own() {
     _cw_uid=$(stat -c %u "$UPD" 2>/dev/null)
+    # The folder belongs to the app, so root never follows a link in it (the folder itself, or a file).
+    [ -L "$CWDIR" ] && rm -f "$CWDIR"
     [ -d "$CWDIR" ] || mkdir -p "$CWDIR"
-    [ -n "$_cw_uid" ] && chown "$_cw_uid:$_cw_uid" "$CWDIR"
+    [ -n "$_cw_uid" ] && chown -h "$_cw_uid:$_cw_uid" "$CWDIR"
     chcon --reference="$UPD" "$CWDIR" 2>/dev/null
     chmod 700 "$CWDIR"
     for _cw_f in "$CWDIR"/*; do
+        [ -L "$_cw_f" ] && continue
         [ -f "$_cw_f" ] && own "$_cw_f"
     done
 }
@@ -626,9 +632,32 @@ cw_maybe_run() {
         return 0
     fi
     CW_HELD=0
+    # Only when Amazon's home screen app is running and its two journal files exist. If they are
+    # missing, opening the cache as root would create them itself (with the wrong owner and SELinux
+    # label), and Amazon's own app then can't use them. Look again in 30 seconds; say so once.
+    if [ -z "$(pidof com.amazon.tv.launcher 2>/dev/null)" ] || [ ! -e "$CW_HOME_DB-wal" ] || [ ! -e "$CW_HOME_DB-shm" ]; then
+        [ "$CW_JOURNAL_SAID" = 1 ] || say "cw: held, the home screen app isn't running or its cache journal files are missing [$CW_REASON]"
+        CW_JOURNAL_SAID=1
+        CW_NEXT=$((CW_TICK + 30))
+        return 0
+    fi
+    CW_JOURNAL_SAID=0
     cw_own
+    # A time limit, so a slow network can't stall the loop that keeps the voice button working.
+    # (Probed once: if this busybox has no usable "timeout", run without one and say so.)
+    if [ -z "$CW_TIMEOUT_OK" ]; then
+        if timeout -s KILL 5 true >/dev/null 2>&1; then CW_TIMEOUT_OK=1; else CW_TIMEOUT_OK=0; say "cw: no timeout command here, the helper runs without a time limit"; fi
+    fi
     # At low priority (nice), so a run never takes the processor from something being watched.
-    _cw_out=$(CLASSPATH="$CW_DEX" nice -n 10 app_process /system/bin com.metaljay.cw.Main run 2>&1 | tail -n 1)
+    if [ "$CW_TIMEOUT_OK" = 1 ]; then
+        _cw_all=$(CLASSPATH="$CW_DEX" nice -n 10 timeout -s KILL "$CW_LIMIT" app_process /system/bin com.metaljay.cw.Main run 2>&1)
+    else
+        _cw_all=$(CLASSPATH="$CW_DEX" nice -n 10 app_process /system/bin com.metaljay.cw.Main run 2>&1)
+    fi
+    _cw_rc=$?
+    _cw_out=$(echo "$_cw_all" | tail -n 1)
+    # Killed by the limit: 137 (KILL) or 124/143. Counts as a failure, so it is retried a few times only.
+    case "$_cw_rc" in 124|137|143) _cw_out="cw: state=error reason=timed out after $CW_LIMIT s" ;; esac
     cw_own
     say "$_cw_out [$CW_REASON]"
     CW_LAST_RUN=$CW_TICK
@@ -638,6 +667,11 @@ cw_maybe_run() {
     case "$_cw_out" in *" art="*) _cw_a=${_cw_out#* art=}; _cw_a=${_cw_a%% *} ;; esac
     case "$_cw_a" in ""|*[!0-9]*) CW_ART_AT=0 ;; *) [ "$_cw_a" -lt 120 ] && _cw_a=120; CW_ART_AT=$((CW_TICK + _cw_a)) ;; esac
     case "$_cw_out" in
+        *"state=held"*)
+            # The helper found the home screen in front just before writing (the downloads took a
+            # while): nothing was written. Look again in 10 seconds; not a failure, so no retry count.
+            CW_NEXT=$((CW_TICK + 10))
+            ;;
         *"state=waiting"*|*"state=error"*)
             # The row was missing (Amazon is downloading it again, which can take a long while after it
             # dropped the row in the night) or something failed. Try again after 30 seconds (four times),

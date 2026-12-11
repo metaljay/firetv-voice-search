@@ -36,6 +36,18 @@ app_process() { echo x >> "$RUNSF"; echo "$OUT"; }
 nice() { shift 2; "$@"; }   # the real one lowers the priority; here it just runs the command
 runs() { wc -l < "$RUNSF" | tr -d " "; }
 chown() { :; }; chcon() { :; }; chmod() { :; }
+# Amazon's home screen app (running or not) and its two journal files, and a "timeout" that can be missing or can kill the run
+CW_HOME_DB="$TMP/home/mbcache.db"; mkdir -p "$TMP/home"; : > "$CW_HOME_DB"; : > "$CW_HOME_DB-wal"; : > "$CW_HOME_DB-shm"
+LAUNCHER=1234
+pidof() { [ "$1" = com.amazon.tv.launcher ] && [ -n "$LAUNCHER" ] && echo "$LAUNCHER"; }
+HAVE_TIMEOUT=1; HANG=0; 
+timeout() { # -s KILL <seconds> command...
+    [ "$HAVE_TIMEOUT" = 1 ] || return 127
+    [ "$4" = true ] && return 0
+    echo "$3" > "$TMP/limit"; shift 3
+    [ "$HANG" = 1 ] && { echo x >> "$RUNSF"; return 137; }
+    "$@"
+}
 
 eval "$(extract cw_due)"
 eval "$(extract cw_take_request)"
@@ -52,7 +64,7 @@ CACHE=a   # Amazon's cache files' dates, as the script sees them
 real_cache_stamp=$(extract cw_cache_stamp)
 cw_cache_stamp() { echo "$CACHE"; }
 
-CW_TICK=0; CW_DUE=0; CW_REASON=""; CW_NEXT=0; CW_TRIES=0; CW_HELD=0; CW_FP=""; CW_FP_NEW=""; CW_POS_MOVED=0; CW_LAST_TITLE=-60; CW_STAMP=a; CW_LAST=ok; CW_WATCH=0; CW_ART_AT=0; CW_LAST_RUN=0
+CW_TICK=0; CW_DUE=0; CW_REASON=""; CW_NEXT=0; CW_TRIES=0; CW_HELD=0; CW_FP=""; CW_FP_NEW=""; CW_POS_MOVED=0; CW_LAST_TITLE=-60; CW_STAMP=a; CW_LAST=ok; CW_WATCH=0; CW_ART_AT=0; CW_LAST_RUN=0; CW_JOURNAL_SAID=0; CW_TIMEOUT_OK=""; CW_LIMIT=180
 
 # --- the app's request file
 echo "sleep" > "$UPD/cw_request"
@@ -218,6 +230,7 @@ MT=101
 check "stamp: a new date changes it" "101 4 101 7" "$(cw_cache_stamp)"
 unset -f stat
 cw_cache_stamp() { echo "$CACHE"; }
+CW_HOME_DB="$TMP/home/mbcache.db"   # back to the folder with all three files
 
 # --- the row missing: tries after 30 s four times, then 1, 2, 4, 8 and 16 minutes (nine retries), then
 # only when Amazon's cache files change
@@ -344,7 +357,7 @@ TOP="mResumedActivity: ActivityRecord{2 u0 com.stremio.one/.MainActivity t2}"
 cw_due sleep; : > "$RUNSF"; CW_NEXT=0; : > "$TMP/nice"
 nice() { echo "$*" > "$TMP/nice"; shift 2; "$@"; }
 cw_tick
-check "the helper is started with nice -n 10" "-n 10 app_process /system/bin com.metaljay.cw.Main run" "$(cat "$TMP/nice")"
+check "the helper is started with nice -n 10" "-n 10 timeout -s KILL 180 app_process /system/bin com.metaljay.cw.Main run" "$(cat "$TMP/nice")"
 
 # --- the settings are read when the file changes, not every second
 PREFS="$TMP/prefs.xml"; PREFS_MARK="$TMP/prefs.mark"
@@ -414,10 +427,66 @@ CW_TICK=$((CW_NEXT - 1)); cw_tick
 check "art: runs once the home screen is away" "1 0" "$(runs) $CW_DUE"
 rm -f "$UPD_SCREEN"
 
+# --- Amazon's journal files: the helper never runs when it could create them itself
+TOP="mResumedActivity: ActivityRecord{2 u0 com.stremio.one/.MainActivity t2}"; rm -f "$UPD_SCREEN"
+OUT="cw: state=on cards=3 wrote=1"; : > "$RUNSF"; : > "$LOG"
+LAUNCHER=""; cw_due sleep; CW_TICK=$((CW_TICK + 1)); cw_maybe_run
+check "journal: the home screen app isn't running: no run, still due" "0 1" "$(runs) $CW_DUE"
+check "journal: ... looked at again in 30 s" "$((CW_TICK + 30))" "$CW_NEXT"
+check "journal: ... and the hold is logged" 1 "$(grep -c 'cw: held' "$LOG")"
+CW_TICK=$((CW_NEXT)); cw_maybe_run
+check "journal: still held, logged only once" "0 1" "$(runs) $(grep -c 'cw: held' "$LOG")"
+LAUNCHER=1234; rm -f "$CW_HOME_DB-wal"; CW_TICK=$((CW_NEXT)); cw_maybe_run
+check "journal: -wal file missing: no run" 0 "$(runs)"
+: > "$CW_HOME_DB-wal"; rm -f "$CW_HOME_DB-shm"; CW_TICK=$((CW_NEXT)); cw_maybe_run
+check "journal: -shm file missing: no run" 0 "$(runs)"
+: > "$CW_HOME_DB-shm"; CW_TICK=$((CW_NEXT)); cw_maybe_run
+check "journal: all there: runs" "1 0 0" "$(runs) $CW_DUE $CW_JOURNAL_SAID"
+
+# --- the time limit
+OUT="cw: state=on cards=3 wrote=1"; : > "$RUNSF"; : > "$LOG"; CW_TIMEOUT_OK=""; rm -f "$TMP/limit"
+cw_due sleep; CW_TICK=$((CW_TICK + 1)); cw_maybe_run
+check "limit: the helper runs under timeout with the 180 s limit" "180 1 1" "$(cat "$TMP/limit" 2>/dev/null) $CW_TIMEOUT_OK $(runs)"
+HANG=1; : > "$RUNSF"; : > "$LOG"; CW_TRIES=0
+cw_due sleep; CW_TICK=$((CW_TICK + 1)); cw_maybe_run
+check "limit: a killed run is logged as a time-out" "cw: state=error reason=timed out after 180 s [sleep]" "$(tail -n 1 "$LOG")"
+check "limit: ... counts as a failure (retried, not 'ok')" "error 1" "$CW_LAST $CW_TRIES"
+HANG=0
+# no usable timeout here: runs without it, says so once
+HAVE_TIMEOUT=0; CW_TIMEOUT_OK=""; : > "$RUNSF"; : > "$LOG"; rm -f "$TMP/limit"
+cw_due sleep; CW_TICK=$((CW_TICK + 1)); cw_maybe_run
+check "limit: no timeout command: still runs, without a limit" "1 0" "$(runs) $CW_TIMEOUT_OK$(cat "$TMP/limit" 2>/dev/null)"
+check "limit: ... and the log says so" 1 "$(grep -c 'no timeout command' "$LOG")"
+HAVE_TIMEOUT=1; CW_TIMEOUT_OK=""
+# the helper found the home screen in front just before writing: held, looked at again in 10 s, no failure counted
+OUT="cw: state=held cards=0 wrote=0 reason=the home screen came to the front"
+CW_TRIES=0; CW_LAST=ok; cw_due sleep; CW_TICK=$((CW_TICK + 1)); cw_maybe_run
+check "held by the helper: still due, back in 10 s, no failure counted" "1 $((CW_TICK + 10)) 0 ok" "$CW_DUE $CW_NEXT $CW_TRIES $CW_LAST"
+OUT="cw: state=on cards=3 wrote=1"; CW_DUE=0
+
 # --- the working folder
 rm -rf "$CWDIR"; : > "$TMP/x"
 cw_own
 check "working folder is made" yes "$([ -d "$CWDIR" ] && echo yes || echo no)"
+
+# a link in the working folder is never followed or handed over: only real files go through own()
+OWNED="$TMP/owned"; : > "$OWNED"
+own() { echo "$1" >> "$OWNED"; }
+echo real > "$CWDIR/real.json"; echo secret > "$TMP/outside"; ln -s "$TMP/outside" "$CWDIR/link.json"
+cw_own
+check "cw_own: the real file is handed over, the link is not" "real.json" "$(sed 's/.*\///' "$OWNED" | tr '\n' ' ' | sed 's/ $//')"
+rm -rf "$CWDIR"; ln -s "$TMP" "$CWDIR"
+cw_own
+check "cw_own: the folder itself being a link is replaced by a real folder" "yes no" "$([ -d "$CWDIR" ] && echo yes || echo no) $([ -L "$CWDIR" ] && echo yes || echo no)"
+check "cw_own: uses chown -h" 1 "$(grep -c 'chown -h' "$SERVICE")"
+own() { :; }
+
+# --- uninstall takes our cards away (the same code path as the master switch off) and no longer has a stray blank line
+UNINST="$(dirname "$0")/../module/uninstall.sh"
+check "uninstall: runs the helper's clear command" 1 "$(grep -c 'com.metaljay.cw.Main clear' "$UNINST")"
+check "uninstall: waits for the home screen app and its journal files first" 1 "$(grep -c -e '-wal' "$UNINST")"
+check "uninstall: no double blank line" 0 "$(awk 'NF==0 && prev==0 {n++} {prev=NF} END {print n+0}' "$UNINST")"
+sh -n "$UNINST"; check "uninstall: parses" 0 $?
 
 # --- the marker files live in the app's own folder (root must not follow a link planted in /data/local/tmp)
 check "no marker file under /data/local/tmp" 0 "$(grep -c 'local/tmp/vs_' "$SERVICE")"
