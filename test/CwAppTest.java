@@ -67,6 +67,14 @@ public class CwAppTest {
         CwKit.check("nuvio: is not an open-only card", !CardTarget.openOnly(nv));
         CwKit.check("stremio keeps its old way (no package, no fresh start)", CardTarget.packageFor(entry("{\"app\":\"stremio\"}")) == null
                 && !CardTarget.freshStart(entry("{\"app\":\"stremio\"}")));
+        Map<String, Object> wp = entry("{\"app\":\"wuplay\",\"type\":\"series\",\"itemId\":\"tt0000032\"}");
+        CwKit.eq("wuplay: its title link", "wuplay://series/tt0000032", CardTarget.link(wp));
+        CwKit.eq("wuplay: sent to WuPlay", "app.wuplay.androidtv", CardTarget.packageFor(wp));
+        CwKit.check("wuplay: no fresh start", !CardTarget.freshStart(wp));
+        Map<String, Object> sm = entry("{\"app\":\"smarttube\",\"type\":\"video\",\"itemId\":\"CCCCCCCCCCC\",\"positionMs\":134766}");
+        CwKit.eq("smarttube: YouTube link from where it was left", "https://www.youtube.com/watch?v=CCCCCCCCCCC&t=134s", CardTarget.link(sm));
+        CwKit.eq("smarttube: sent to SmartTube", "org.smarttube.stable", CardTarget.packageFor(sm));
+        CwKit.check("smarttube: a bad video id gives no link", CardTarget.link(entry("{\"app\":\"smarttube\",\"itemId\":\"x y&z\"}")) == null);
         // TiviMate: no link at all, the app is just opened
         Map<String, Object> tv = entry("{\"app\":\"tivimate\",\"type\":\"channel\",\"itemId\":\"ch:2\"}");
         CwKit.check("tivimate: no link, open the app", CardTarget.link(tv) == null && CardTarget.openOnly(tv));

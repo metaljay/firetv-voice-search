@@ -16,6 +16,8 @@ import java.util.zip.Deflater;
  * Nuvio: its title link (nuvio://movie|series/&lt;imdb id&gt;), started the way Voice Search's own results
  * screen starts it (see {@link #freshStart}). TiviMate: no link exists, the app is just opened.
  *
+ * WuPlay: its title link. SmartTube: the video's YouTube address with t= (resume), sent to SmartTube.
+ *
  * Stremio: its player link with the last-used stream (Stremio carries on from where it was, as it
  * does from its own Continue Watching), else the title's page.
  */
@@ -29,6 +31,8 @@ public final class CardTarget {
         String app = Json.str(entry.get("app"));
         if ("stremio".equals(app)) return stremio(entry);
         if ("nuvio".equals(app)) return nuvio(entry);
+        if ("wuplay".equals(app)) return wuplay(entry);
+        if ("smarttube".equals(app)) return smartTube(entry);
         return null;
     }
 
@@ -51,6 +55,21 @@ public final class CardTarget {
         if (entry == null) return false;
         Targets.Target t = Targets.byId(Json.str(entry.get("app")));
         return t != null && Targets.freshStartForTitle(t);
+    }
+
+    /** WuPlay's own title link, as the results screen uses. */
+    static String wuplay(Map<String, Object> entry) {
+        String id = Json.str(entry.get("itemId"));
+        if (id == null || id.isEmpty()) return null;
+        return Targets.titleLink(Targets.WUPLAY, "series".equals(Json.str(entry.get("type"))) ? "series" : "movie", id);
+    }
+
+    /** The YouTube address of the video, from where it was left (sent to SmartTube itself). */
+    static String smartTube(Map<String, Object> entry) {
+        String id = Json.str(entry.get("itemId"));
+        if (id == null || !id.matches("[A-Za-z0-9_-]{11}")) return null;
+        long secs = Math.max(0, Json.num(entry.get("positionMs"), 0) / 1000);
+        return "https://www.youtube.com/watch?v=" + id + "&t=" + secs + "s";
     }
 
     static String nuvio(Map<String, Object> entry) {

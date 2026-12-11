@@ -27,7 +27,7 @@ final class ContinueWatching {
     private static final String PREFS = "voice_search";
     static final String KEY_MASTER = "cw_master";
     /** The covered apps with a reader in this version (more arrive in later versions). */
-    static final String[] COVERED = {"stremio", "nuvio", "tivimate"};
+    static final String[] COVERED = {"stremio", "nuvio", "smarttube", "tivimate", "wuplay"};
 
     static File dir(Context c) {
         File d = new File(c.getFilesDir(), "cw");
