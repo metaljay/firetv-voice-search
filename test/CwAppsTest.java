@@ -175,7 +175,10 @@ public class CwAppsTest {
         CwKit.eq("smarttube: garbage records are skipped", 1, SmartTubeReader.parse("junk&si;a&sf;b&sf;c&si;" + stRecord("1", "Good", "EEEEEEEEEEE", 1000, 100000), mtime).size());
         CwKit.eq("smarttube: empty file", 0, SmartTubeReader.parse("", mtime).size());
         String shifted = stRecord("1", "Shifted", "FFFFFFFFFFF", 1000, 100000).replace("&vi;FFFFFFFFFFF&vi;", "&vi;x&vi;FFFFFFFFFFF&vi;");
-        CwKit.eq("smarttube: the video id is found even if a field has moved", "FFFFFFFFFFF", SmartTubeReader.parse(shifted, mtime).get(0).itemId);
+        CwKit.eq("smarttube: the video id is only taken from its own field: if it has moved, no card", 0, SmartTubeReader.parse(shifted, mtime).size());
+        // an 11-letter one-word title must never become the video id
+        String oneWord = stRecord("1", "Documentary", "HHHHHHHHHHH", 1000, 100000).replace("&vi;HHHHHHHHHHH&vi;", "&vi;&vi;");
+        CwKit.eq("smarttube: an 11-letter one-word title is not taken for an id", 0, SmartTubeReader.parse(oneWord, mtime).size());
         CwKit.eq("smarttube: title \"null\" is skipped", 0, SmartTubeReader.parse(stRecord("1", "null", "AAAAAAAAAAA", 1000, 100000), mtime).size());
         // A resumed video: field 2 is "null" and the title is only in field 17 (seen on the stick)
         String resumed = stRecord("0", "null", "GGGGGGGGGGG", 1000, 100000).replaceFirst("(?s)^((?:[^&]*&vi;){17})null", "$1Resumed Title");

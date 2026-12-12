@@ -4,6 +4,7 @@ import com.metaljay.cw.Json;
 import com.metaljay.cw.NextEpisode;
 import com.metaljay.cw.Runner;
 import com.metaljay.cw.Store;
+import com.metaljay.cw.TiviMateReader;
 import com.metaljay.cw.WatchItem;
 
 import java.io.File;
@@ -326,6 +327,16 @@ public class CwRunnerTest {
         Runner.writeAtomic(new File(dir18, "status"), "state=off");
         CwKit.check("a link in the file's own name is replaced, its target untouched", "keep".equals(read(target)) && "state=off".equals(read(new File(dir18, "status")))
                 && !Files.isSymbolicLink(new File(dir18, "status").toPath()));
+
+        // one reader running out of memory (a huge file) loses only its own app's cards
+        CwRowTest.FakeStore st19 = new CwRowTest.FakeStore();
+        Runner.Env e19 = env(tmp(), null, false, st19);
+        e19.tivimate = new TiviMateReader.Db() {
+            public List<Map<String, Object>> query(String sql, String[] args) { throw new OutOfMemoryError("test: a file too big to read"); }
+        };
+        Runner.Outcome o19 = Runner.run(e19);
+        CwKit.eq("one reader out of memory: the other apps' cards are still written", 3, o19.cards);
+        CwKit.check("one reader out of memory: it is noted, the run goes on", o19.reason.contains("TiviMate") && "on".equals(o19.state) && o19.wrote);
 
         CwKit.done("Continue Watching run");
     }

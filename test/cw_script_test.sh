@@ -25,8 +25,7 @@ mkdir -p "$UPD"
 LOG="$TMP/log"; : > "$LOG"
 say() { echo "$1" >> "$LOG"; }
 own() { :; }
-PREF_MODE=""; PREF_MASTER=""
-pref() { case "$1" in cw_mode) echo "$PREF_MODE" ;; cw_master) echo "$PREF_MASTER" ;; esac; }
+PV_MODE=""; PV_MASTER=""   # what prefs_refresh keeps current; cw_history_check reads these, not a copy of the shell
 POWER="mWakefulness=Awake"; TOP="mResumedActivity: ActivityRecord{1 u0 com.amazon.tv.launcher/.ui.HomeActivity_vNext t1}"
 DUMPF="$TMP/dumpsys"; : > "$DUMPF"
 dumpsys() { echo "$1" >> "$DUMPF"; case "$1" in power) echo "  $POWER" ;; activity) echo "  $TOP" ;; esac; }
@@ -121,7 +120,7 @@ CW_NUVIO="$TMP/nuvio.pb"; CW_WUPLAY="$TMP/wuplay.pb"; CW_STDIR="$TMP/stdir"; CW_
 cp "$(dirname "$SERVICE")/../test/fixtures/cw/stremio_core.xml" "$CW_STREMIO"
 saved() { touch -t 202001010000 "$CW_HIST_MARK"; }   # the app saved its history: newer than the last look
 TOP="mResumedActivity: ActivityRecord{2 u0 com.stremio.one/.MainActivity t2}"
-reset_hist() { CW_TICK=1000; CW_DUE=0; CW_NEXT=0; CW_FP=""; CW_FP_NEW=""; CW_POS_MOVED=0; CW_LAST_TITLE=-60; CW_LAST_RUN=1000; : > "$RUNSF"; PREF_MODE=b; PREF_MASTER=""; rm -f "$CW_HIST_MARK"; }
+reset_hist() { CW_TICK=1000; CW_DUE=0; CW_NEXT=0; CW_FP=""; CW_FP_NEW=""; CW_POS_MOVED=0; CW_LAST_TITLE=-60; CW_LAST_RUN=1000; : > "$RUNSF"; PV_MODE=b; PV_MASTER=""; rm -f "$CW_HIST_MARK"; }
 # an episode change (what the fingerprint is for), and a position change (what it ignores)
 next_episode() { sed 's/tt0000001:2:3/tt0000001:2:4/' "$CW_STREMIO" > "$CW_STREMIO.new"; mv "$CW_STREMIO.new" "$CW_STREMIO"; }
 prev_episode() { sed 's/tt0000001:2:4/tt0000001:2:3/' "$CW_STREMIO" > "$CW_STREMIO.new"; mv "$CW_STREMIO.new" "$CW_STREMIO"; }
@@ -232,16 +231,21 @@ check "fingerprint: SmartTube's file grew: another print" 1 "$([ "$fp_s1" != "$(
 touch -t 203001010000 "$CW_STDIR/acct1_state_updater_data"; fp_s2=$(cw_fingerprint); touch "$CW_STDIR/acct1_state_updater_data"
 check "fingerprint: SmartTube's file saved again at the same size: same print" "$fp_s2" "$(cw_fingerprint)"
 check "fingerprint: the account's file name is not in the log" 0 "$(grep -c acct1 "$LOG")"
+# a file name with a space or a * must still count (it used to drop out of the list)
+printf 'a' > "$CW_STDIR/acct one*_state_updater_data"; fp_q1=$(cw_fingerprint); printf 'abcdef' > "$CW_STDIR/acct one*_state_updater_data"
+check "fingerprint: a SmartTube file with a space and a * in its name grew: another print" 1 "$([ "$fp_q1" != "$(cw_fingerprint)" ] && echo 1 || echo 0)"
 rm -rf "$CW_STDIR"
 CW_STREMIO="$TMP/core.xml"
 unset -f stat
+# the history check reads the settings kept by prefs_refresh, not a subshell per look
+check "history check: no pref call left in cw_history_check" 0 "$(extract cw_history_check | grep -c 'pref ')"
 
 # mode a and the master switch never ask
-reset_hist; cw_history_check; saved; next_episode; PREF_MODE=a; CW_TICK=1015; cw_history_check
+reset_hist; cw_history_check; saved; next_episode; PV_MODE=a; CW_TICK=1015; cw_history_check
 check "mode a: the history check never asks" 0 "$CW_DUE"
-PREF_MODE=b; PREF_MASTER=0; cw_history_check
+PV_MODE=b; PV_MASTER=0; cw_history_check
 check "master off: the history check never asks" 0 "$CW_DUE"
-PREF_MASTER=""; prev_episode
+PV_MASTER=""; prev_episode
 # it runs from the loop every 15th tick only, and the helper then runs (a covered app is in front)
 reset_hist; cw_history_check; saved; next_episode; CW_TICK=1017; CW_LAST_TITLE=-60
 cw_tick; cw_tick
@@ -249,7 +253,7 @@ check "loop: ticks 1018 and 1019 don't look" "0 0" "$CW_DUE $(runs)"
 cw_tick
 check "loop: tick 1020 looks, and the helper runs" "1 [title]" "$(runs) $(tail -n 1 "$LOG" | sed 's/.* \(\[.*\]\)$/\1/')"
 prev_episode
-PREF_MODE=a   # (the refresh tests below are about Amazon's files, not the history)
+PV_MODE=a   # (the refresh tests below are about Amazon's files, not the history)
 
 # --- the 30-minute refresh runs only when something can have changed
 TOP="mResumedActivity: ActivityRecord{2 u0 com.stremio.one/.MainActivity t2}"

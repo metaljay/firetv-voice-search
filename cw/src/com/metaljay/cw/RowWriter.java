@@ -54,6 +54,9 @@ public final class RowWriter {
 
     /** Null if the title has no usable (https) artwork: such a card is skipped. */
     public static Card build(WatchItem it, long now) {
+        // Letters-only apps (TiviMate, SmartTube) have no real picture to fall back on: if drawing failed, skip the card
+        // rather than hand Amazon a raw logo or thumbnail address.
+        if (it.plainArt && it.art == null) return null;
         String image = it.art != null ? it.art : it.backdropUrl != null ? it.backdropUrl : it.posterUrl;
         if (image == null || !(image.startsWith("https://") || image.startsWith("/storage/")) || it.title == null) return null;
 

@@ -158,6 +158,16 @@ public class CwRowTest {
         noArt.posterUrl = "https://secure.example.invalid/p.jpg";
         CwKit.check("poster used when there is no 16:9 picture", RowWriter.build(noArt, NOW) != null);
 
+        // a card whose picture could not be drawn: the letters apps (plainArt) are skipped, not given the raw web address
+        WatchItem plain = w("tt4", "Plain Art", 3600000, 1800000, 6000000);
+        plain.plainArt = true; plain.art = null;
+        CwKit.check("plainArt and nothing drawn: no card", RowWriter.build(plain, NOW) == null);
+        plain.art = "/storage/emulated/0/Documents/vs_cw/x.png";
+        CwKit.check("plainArt with its drawn picture: a card", RowWriter.build(plain, NOW) != null);
+        WatchItem notPlain = w("tt5", "Not Plain", 3600000, 1800000, 6000000);
+        notPlain.art = null;
+        CwKit.check("not plainArt and nothing drawn: still falls back to the web address", RowWriter.build(notPlain, NOW) != null);
+
         // ---- the row's list
         Map<String, Object> row = (Map<String, Object>) Smile.decode(CwKit.fixture("row.smile"));
         List<Object> orig = (List<Object>) row.get("refs");

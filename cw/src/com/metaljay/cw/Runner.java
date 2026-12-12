@@ -65,11 +65,12 @@ public final class Runner {
         Map<String, Long> removed = readRemoved(new File(e.cwDir, "removed.json"), e.now);
         List<WatchItem> items = new ArrayList<WatchItem>();
         StringBuilder notes = new StringBuilder();
-        // An app is read only if its switch is on and it is installed and enabled; a reader that fails costs that app's cards only.
+        // An app is read only if its switch is on and it is installed and enabled; a reader that fails (even by running out
+        // of memory on a huge file) costs that app's cards only.
         if (wanted(e, cfg, master, WatchItem.STREMIO) && e.stremioCore != null && e.stremioCore.isFile()) {
             try {
                 items.addAll(StremioReader.readFile(e.stremioCore));
-            } catch (IOException | RuntimeException ex) {
+            } catch (IOException | RuntimeException | OutOfMemoryError ex) {
                 note(notes, "Stremio's history couldn't be read");
             }
         }
@@ -77,14 +78,14 @@ public final class Runner {
                 && !Files.isSymbolicLink(e.nuvioProgress.toPath())) {
             try {
                 items.addAll(NuvioReader.readFile(e.nuvioProgress));
-            } catch (IOException | RuntimeException ex) {
+            } catch (IOException | RuntimeException | OutOfMemoryError ex) {
                 note(notes, "Nuvio's history couldn't be read");
             }
         }
         if (wanted(e, cfg, master, WatchItem.TIVIMATE) && e.tivimate != null) {
             try {
                 items.addAll(TiviMateReader.read(e.tivimate));
-            } catch (RuntimeException ex) {
+            } catch (RuntimeException | OutOfMemoryError ex) {
                 note(notes, "TiviMate's history couldn't be read");
             }
         }
@@ -92,14 +93,14 @@ public final class Runner {
                 && !Files.isSymbolicLink(e.wuplayLibrary.toPath())) {
             try {
                 items.addAll(WuPlayReader.readFile(e.wuplayLibrary));
-            } catch (IOException | RuntimeException ex) {
+            } catch (IOException | RuntimeException | OutOfMemoryError ex) {
                 note(notes, "WuPlay's history couldn't be read");
             }
         }
         if (wanted(e, cfg, master, WatchItem.SMARTTUBE) && e.smartTubeDir != null) {
             try {
                 items.addAll(SmartTubeReader.readDir(e.smartTubeDir));
-            } catch (IOException | RuntimeException ex) {
+            } catch (IOException | RuntimeException | OutOfMemoryError ex) {
                 note(notes, "SmartTube's history couldn't be read");
             }
         }

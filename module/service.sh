@@ -554,9 +554,10 @@ cw_history_changed() {
 cw_fingerprint() {
     _cw_b=""
     [ -x "$BB" ] && _cw_b=$BB
-    _cw_sz=""
+    # The files go into the shell's own argument list, not a string, so a name with a space or a * stays whole.
+    set --
     for _cw_f in "$CW_NUVIO" "$CW_WUPLAY" "$CW_TIVI" "$CW_STDIR"/*_state_updater_data; do
-        [ -f "$_cw_f" ] && _cw_sz="$_cw_sz $_cw_f"
+        [ -f "$_cw_f" ] && set -- "$@" "$_cw_f"
     done
     {
         if [ -f "$CW_STREMIO" ]; then
@@ -564,7 +565,7 @@ cw_fingerprint() {
         else
             echo none
         fi
-        [ -n "$_cw_sz" ] && stat -c '%n %s' $_cw_sz 2>/dev/null
+        [ $# -gt 0 ] && stat -c '%n %s' "$@" 2>/dev/null
     } | cksum
 }
 
@@ -574,8 +575,9 @@ cw_fingerprint() {
 #    helper run (a "minute" run).
 # The first look only records. A history file saved in the same second as a look is seen at its next save.
 cw_history_check() {
-    [ "$(pref cw_mode)" = a ] && return 0
-    [ "$(pref cw_master)" = 0 ] && return 0
+    # (the settings kept by prefs_refresh, which runs just before cw_tick each second: no copy of the shell)
+    [ "$PV_MODE" = a ] && return 0
+    [ "$PV_MASTER" = 0 ] && return 0
     if cw_history_changed; then
         touch "$CW_HIST_MARK"   # before the file is read, so a save during the read is seen next time
         _cw_fp=$(cw_fingerprint)

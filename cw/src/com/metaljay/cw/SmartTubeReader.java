@@ -72,10 +72,10 @@ public final class SmartTubeReader {
         }
         if (pos <= 0 || dur <= 0 || pos >= dur * 0.95) return null;   // not started, or finished
         String[] f = p[0].split("&vi;", -1);
-        String id = null;
-        if (f.length > 3 && VIDEO_ID.matcher(f[3]).matches()) id = f[3];
-        for (int i = 1; id == null && i < f.length; i++) if (VIDEO_ID.matcher(f[i]).matches()) id = f[i];
-        if (id == null) return null;
+        // Only the known field counts: taking any 11-character field would let an 11-letter one-word title
+        // become the id. If a SmartTube update moves the field, its cards stop (nothing else is affected).
+        if (f.length <= 3 || !VIDEO_ID.matcher(f[3]).matches()) return null;
+        String id = f[3];
         // A video resumed from elsewhere (a link, our card) is saved with field 2 empty and the title
         // only in field 17, so look there too
         String title = f.length > 2 ? f[2].trim() : "";
