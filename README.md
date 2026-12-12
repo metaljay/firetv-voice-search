@@ -4,6 +4,8 @@ Hold the voice button on a rooted Fire TV Stick's remote, say a title (or, in Ti
 
 *(Formerly "Stremio Voice". Existing installs update in place.)*
 
+**On a Fire TV:** you can also find *Voice Search* in [Open Shelf](https://github.com/wingedpanther/openshelf) with install code **64984**.
+
 <a href="https://buymeacoffee.com/metaljay"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me a Coffee" height="40"></a>
 
 ![The settings screen: an app tile for each app, one Continue Watching switch and four links](docs/settings.png)
