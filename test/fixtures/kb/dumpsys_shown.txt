@@ -1,0 +1,7 @@
+Current Input Method Manager state:
+  mMethodList:
+  mCurMethodId=com.amazon.tv.ime/.FireTVIME
+  mCurClient=ClientState{8fc124d uid=10255 pid=3079 displayId=0} mCurSeq=15
+  mCurFocusedWindow=android.os.BinderProxy@efa52a1 softInputMode=STATE_UNSPECIFIED|ADJUST_RESIZE client=ClientState{8fc124d uid=10255 pid=3079 displayId=0}
+  mShowRequested=true mShowExplicitlyRequested=true mShowForced=false mInputShown=true
+  mIsInputViewShown=true mStatusIcon=0

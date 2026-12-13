@@ -70,6 +70,10 @@ prop() { grep "^$2=" "$1" 2>/dev/null | head -n 1 | cut -d= -f2- | tr -d '\r'; }
 
 RUN_VER=$(prop "$MODDIR/module.prop" version)
 RUN_CODE=$(prop "$MODDIR/module.prop" versionCode)
+# "beta=1" in module.prop: a beta build. It turns on "Voice typing in keyboards" when nothing is saved,
+# and the detailed keyboard log (kb.log). The 2.9.0 release removes the line.
+BETA=$(prop "$MODDIR/module.prop" beta)
+[ "$BETA" = 1 ] || BETA=0
 
 # A kept copy that isn't older than the running version (for example after a zip was
 # installed by hand) isn't a "previous version": drop it, so Go back never shows it.
@@ -261,6 +265,69 @@ do_restart() {
     return 0
 }
 
+# The same removals as the app's Redactor (emails, GitHub tokens, IPv4 and IPv6 addresses, MAC addresses,
+# account and user names), as a sed filter. The patterns can't look behind or ahead, so each address
+# pattern takes the character before and after it and puts them back; every pattern runs twice so two
+# addresses side by side are both caught.
+redact_stream() {
+    _rd_h='[0-9A-Fa-f]{1,4}'
+    _rd_t="(${_rd_h}(:${_rd_h}){0,6})?"
+    _rd_pre='(^|[^0-9A-Za-z:.])'
+    _rd_post='($|[^0-9A-Za-z:])'
+    _rd_z='(%[0-9A-Za-z]+)?'
+    _rd_acct='(^|[^A-Za-z0-9_])(([Aa][Cc][Cc][Oo][Uu][Nn][Tt]|[Uu][Ss][Ee][Rr][Nn][Aa][Mm][Ee]|[Uu][Ss][Ee][Rr]_[Ii][Dd]|[Uu][Ss][Ee][Rr][Ii][Dd]|[Uu][Ss][Ee][Rr])[[:space:]]*[=:][[:space:]]*)[^[:space:],;]+'
+    sed -E \
+        -e 's/github_pat_[A-Za-z0-9_]{20,}|gh[pousr]_[A-Za-z0-9]{20,}/[token]/g' \
+        -e 's/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/[email]/g' \
+        -e 's/(^|[^0-9A-Fa-f:-])(([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2})($|[^0-9A-Fa-f:-])/\1[mac]\4/g' \
+        -e 's/(^|[^0-9A-Fa-f:-])(([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2})($|[^0-9A-Fa-f:-])/\1[mac]\4/g' \
+        -e "s/${_rd_pre}((${_rd_h}:){7}${_rd_h})${_rd_z}${_rd_post}/\\1[ip]\\5/g" \
+        -e "s/${_rd_pre}((${_rd_h}:){7}${_rd_h})${_rd_z}${_rd_post}/\\1[ip]\\5/g" \
+        -e "s/${_rd_pre}((${_rd_h}:){1,7}:${_rd_t})${_rd_z}${_rd_post}/\\1[ip]\\7/g" \
+        -e "s/${_rd_pre}((${_rd_h}:){1,7}:${_rd_t})${_rd_z}${_rd_post}/\\1[ip]\\7/g" \
+        -e "s/${_rd_pre}(::${_rd_t})${_rd_z}${_rd_post}/\\1[ip]\\6/g" \
+        -e "s/${_rd_pre}(::${_rd_t})${_rd_z}${_rd_post}/\\1[ip]\\6/g" \
+        -e 's/(^|[^0-9.])(([0-9]{1,3}\.){3}[0-9]{1,3})($|[^0-9])/\1[ip]\4/g' \
+        -e 's/(^|[^0-9.])(([0-9]{1,3}\.){3}[0-9]{1,3})($|[^0-9])/\1[ip]\4/g' \
+        -e "s/${_rd_acct}/\\1\\2[removed]/g"
+}
+
+SAVELOG_OUT=/sdcard/Download/voice-search-log.txt
+SAVELOG_MAX=2097152   # about 2 MB; the newest lines are kept
+
+# savelog: writes the logs, with the Redactor's removals, where the user can fetch them.
+do_savelog() {
+    mkdir -p "${SAVELOG_OUT%/*}" 2>/dev/null || { fail "couldn't make the Download folder"; return 1; }
+    set -- -e 's/^$//'
+    for _sl_s in "$(getprop ro.serialno)" "$(getprop ro.boot.serialno)"; do
+        case "$_sl_s" in ""|*[!A-Za-z0-9]*) continue ;; esac
+        [ "${#_sl_s}" -ge 4 ] && set -- "$@" -e "s/$_sl_s/[serial]/g"
+    done
+    _sl_body="$UPD/savelog.tmp"
+    {
+        for _sl_f in "$UPD/module.log" "$UPD/kb.log.1" "$UPD/kb.log"; do
+            [ -f "$_sl_f" ] || continue
+            echo "=== ${_sl_f##*/} ==="
+            cat "$_sl_f"
+        done
+    } | sed "$@" | redact_stream | tail -c "$SAVELOG_MAX" > "$_sl_body"
+    if ! {
+        echo "Voice Search log, version $RUN_VER (code $RUN_CODE), saved $(date '+%Y-%m-%d %H:%M:%S')"
+        echo "Voice typing in keyboards: setting '${PV_KB:-not saved}', beta=$BETA"
+        echo "Emails, tokens, IP and MAC addresses and user names are removed."
+        echo
+        cat "$_sl_body"
+    } > "$SAVELOG_OUT"; then
+        rm -f "$_sl_body"
+        fail "couldn't write the log file"
+        return 1
+    fi
+    rm -f "$_sl_body"
+    chmod 644 "$SAVELOG_OUT"
+    say "log saved to $SAVELOG_OUT"
+    return 0
+}
+
 # Handles one request from the app, if there is one.
 handle_request() {
     [ -f "$UPD/request" ] || return 0
@@ -276,13 +343,14 @@ handle_request() {
             LAST_TOKEN=${rest#* }
             do_install "$arg"
             ;;
-        goback|restart|ack|remove)
+        goback|restart|ack|remove|savelog)
             LAST_TOKEN=$rest
             case "$cmd" in
                 remove) do_remove ;;
                 goback) do_goback ;;
                 restart) do_restart ;;
                 ack) rm -f "$NOTICE" ;;
+                savelog) do_savelog ;;
             esac
             ;;
         *)
@@ -348,7 +416,7 @@ HELPER_LOCKED=0   # set when a version change is staged: the helper stays off un
 # prefs_refresh, called once a second, reads the settings file again only when it is newer than a
 # marker file. The shell's own "-nt" does that comparison, so an idle second starts no program.
 PREFS_MARK=$UPD/vs_prefs.mark   # in the app's own folder: /data/local/tmp can be written by adb's user, and root must not follow a link planted there
-PV_ACTIVE=""; PV_MASTER=""; PV_MODE=""
+PV_ACTIVE=""; PV_MASTER=""; PV_MODE=""; PV_KB=""
 PV_AGAIN=0   # 1: read once more next second (file dates are whole seconds, so a save in the same second as a read could be missed)
 
 # pref KEY: a text setting the app saved (empty if not set), as last read by prefs_refresh.
@@ -357,21 +425,24 @@ pref() {
         active_target) echo "$PV_ACTIVE" ;;
         cw_master) echo "$PV_MASTER" ;;
         cw_mode) echo "$PV_MODE" ;;
+        kb_voice) echo "$PV_KB" ;;
     esac
 }
 
-# Reads the three settings from the file, with one sed.
+# Reads the four settings from the file, with one sed.
 prefs_read() {
     _pv=$(sed -n \
         -e 's/.*<string name="active_target">\(.*\)<\/string>.*/active=\1/p' \
         -e 's/.*<string name="cw_master">\(.*\)<\/string>.*/master=\1/p' \
-        -e 's/.*<string name="cw_mode">\(.*\)<\/string>.*/mode=\1/p' "$PREFS" 2>/dev/null)
-    PV_ACTIVE=""; PV_MASTER=""; PV_MODE=""
+        -e 's/.*<string name="cw_mode">\(.*\)<\/string>.*/mode=\1/p' \
+        -e 's/.*<string name="kb_voice">\(.*\)<\/string>.*/kb=\1/p' "$PREFS" 2>/dev/null)
+    PV_ACTIVE=""; PV_MASTER=""; PV_MODE=""; PV_KB=""
     while IFS= read -r _pv_l; do
         case "$_pv_l" in
             active=*) PV_ACTIVE=${_pv_l#active=} ;;
             master=*) PV_MASTER=${_pv_l#master=} ;;
             mode=*) PV_MODE=${_pv_l#mode=} ;;
+            kb=*) PV_KB=${_pv_l#kb=} ;;
         esac
     done <<EOF
 $_pv
@@ -436,13 +507,192 @@ check_alexa() {
         setprop debug.alm.enable false
         ALEXA_LEFT=$ALEXA_WINDOW
         say "Alexa hand-off: the voice button is Alexa's for ${ALEXA_WINDOW} s"
+        kb_log "Alexa hand-off start: button is Alexa's for ${ALEXA_WINDOW} s (keyboard hold: $KB_HELD)"
     elif [ "$ALEXA_LEFT" -gt 0 ]; then
         ALEXA_LEFT=$((ALEXA_LEFT - 1))
-        if [ "$ALEXA_LEFT" -eq 0 ] && pidof "$PKG" >/dev/null 2>&1; then
-            setprop debug.alm.enable true
-            say "Alexa hand-off over: the voice button is ours again"
+        if [ "$ALEXA_LEFT" -eq 0 ]; then
+            if [ "$KB_HELD" = 1 ]; then
+                # A keyboard is open: the button stays with Fire TV; kb_tick gives it back when the keyboard closes.
+                say "Alexa hand-off over, the button stays with Fire TV while the keyboard is open"
+                kb_log "Alexa hand-off end: keyboard still open, button stays with Fire TV"
+            elif pidof "$PKG" >/dev/null 2>&1; then
+                setprop debug.alm.enable true
+                say "Alexa hand-off over: the voice button is ours again"
+                kb_log "Alexa hand-off end: button is Voice Search's again"
+            fi
         fi
     fi
+}
+
+# ---------- voice typing in keyboards ----------
+
+# While an on-screen keyboard is showing, the voice button goes to Fire TV (so the keyboard's own voice
+# typing works) instead of to Voice Search. Once a second, only when the setting is on and the screen is
+# on, dumpsys input_method is read ONCE and its "mInputShown=" says whether a keyboard is showing.
+KB_EVERY=1        # look every this-many seconds (2 would halve the cost)
+KB_N=0            # calls so far
+KB_HELD=0         # 1: a keyboard is showing and the button is held with Fire TV
+KB_STATE=""       # what was last written to the app's "kb_state" file: shown or hidden
+KB_SHOWN=""; KB_IME=""; KB_UID=""; KB_PKG=""   # the last parse (kb_parse)
+KBLOG="$UPD/kb.log"        # beta only; the app's folder, owned like module.log
+KB_LOG_MAX=524288          # 512 KB, then it moves to kb.log.1
+KB_DEAD_SAID=0             # 1: "app not running" has been logged for this stretch
+
+# Is "Voice typing in keyboards" on? A saved 1 or 0 wins; nothing saved: on in a beta, off in a release.
+kb_enabled() {
+    case "$PV_KB" in
+        1) return 0 ;;
+        0) return 1 ;;
+    esac
+    [ "$BETA" = 1 ]
+}
+
+# Moves kb.log to kb.log.1 when it has passed 512 KB.
+kb_rotate() {
+    _kb_sz=$(wc -c < "$KBLOG" 2>/dev/null)
+    _kb_sz=${_kb_sz##* }
+    if [ "${_kb_sz:-0}" -gt "$KB_LOG_MAX" ]; then
+        mv -f "$KBLOG" "$KBLOG.1" && own "$KBLOG.1"
+        : > "$KBLOG"; own "$KBLOG"
+    fi
+}
+
+# One line in kb.log (beta only).
+kb_log() {
+    [ "$BETA" = 1 ] || return 0
+    [ -d "$UPD" ] || return 0
+    [ -f "$KBLOG" ] || { : > "$KBLOG"; own "$KBLOG"; }
+    echo "$(date '+%m-%d %H:%M:%S') $1" >> "$KBLOG"
+    kb_rotate
+}
+
+# Once at start (beta only; run in the background, "ime list" is slow).
+kb_start_log() {
+    [ "$BETA" = 1 ] || return 0
+    kb_log "start: Voice Search $RUN_VER (code $RUN_CODE) beta"
+    kb_log "start: model=$(getprop ro.product.model) fireos=$(getprop ro.build.version.name) display=$(getprop ro.build.display.id) android=$(getprop ro.build.version.release) locale=$(getprop persist.sys.locale)"
+    kb_log "start: ime list: $(ime list -s 2>/dev/null | tr '\n' ' ')"
+    kb_log "start: current ime: $(settings get secure default_input_method 2>/dev/null)"
+}
+
+# The filtered system log, after a keyboard that held the button has closed (beta only).
+kb_snapshot() {
+    [ "$BETA" = 1 ] || return 0
+    [ -f "$KBLOG" ] || return 0
+    {
+        echo "--- logcat snapshot (filtered) ---"
+        logcat -d -v time -t 400 2>/dev/null | grep -iE 'alexa|alm|voice|speech|vui|inputmethod|ime|keyboard|search' | tail -n 150
+        echo "--- end of snapshot ---"
+    } >> "$KBLOG"
+    kb_rotate
+}
+
+# Reads the text of "dumpsys input_method". Sets KB_SHOWN (true, false or empty if not found),
+# KB_IME (the keyboard's id) and KB_UID (the app's uid, from mCurClient; empty when none). The fields
+# are in the middle of lines, so each is looked for as a token:
+#   mCurMethodId=com.amazon.tv.ime/.FireTVIME
+#   mCurClient=ClientState{8fc124d uid=10255 pid=3079 displayId=0} mCurSeq=15
+#   mShowRequested=true ... mInputShown=true
+kb_parse() {
+    KB_SHOWN=""; KB_IME=""; KB_UID=""
+    while IFS= read -r _kb_l; do
+        case "$_kb_l" in
+            *mInputShown=true*) [ -z "$KB_SHOWN" ] && KB_SHOWN=true ;;
+            *mInputShown=false*) [ -z "$KB_SHOWN" ] && KB_SHOWN=false ;;
+        esac
+        case "$_kb_l" in
+            *mCurMethodId=*)
+                if [ -z "$KB_IME" ]; then _kb_x=${_kb_l#*mCurMethodId=}; KB_IME=${_kb_x%% *}; fi ;;
+        esac
+        case "$_kb_l" in
+            *mCurClient=ClientState*" uid="*)
+                if [ -z "$KB_UID" ]; then _kb_x=${_kb_l#*mCurClient=ClientState*" uid="}; KB_UID=${_kb_x%%[!0-9]*}; fi ;;
+        esac
+    done <<EOF
+$1
+EOF
+}
+
+# The package for a uid, from "package:com.stremio.one uid:10255" lines. Only on an open
+# transition (the call is slow), never every tick. Empty if not found.
+kb_pkg_of() {
+    case "$1" in ""|*[!0-9]*) KB_PKG=""; return 0 ;; esac
+    KB_PKG=$(cmd package list packages -U 2>/dev/null | grep -E "uid:$1( |\$)" | head -n 1)
+    KB_PKG=${KB_PKG#package:}
+    KB_PKG=${KB_PKG%% *}
+}
+
+# Who has the voice button right now, in words (for kb.log).
+kb_who() {
+    if [ "$KB_HELD" = 1 ]; then
+        _kb_w="Fire TV (keyboard open)"
+        [ "$ALEXA_LEFT" -gt 0 ] && _kb_w="$_kb_w, Alexa lent for ${ALEXA_LEFT} s more"
+    elif [ "$ALEXA_LEFT" -gt 0 ]; then
+        _kb_w="Alexa (hand-off, ${ALEXA_LEFT} s left)"
+    elif pidof "$PKG" >/dev/null 2>&1; then
+        _kb_w="Voice Search"
+    else
+        _kb_w="Fire OS (app not running)"
+    fi
+    echo "$_kb_w"
+}
+
+# The voice button goes back to us, as the Alexa hand-off does: only if the app is alive and Alexa
+# does not have it.
+kb_give_back() {
+    [ "$ALEXA_LEFT" -eq 0 ] || return 0
+    pidof "$PKG" >/dev/null 2>&1 || return 0
+    setprop debug.alm.enable true
+}
+
+# Tells the app (a file it can read, "kb_state": shown or hidden) when the state changes.
+kb_set_state() {
+    [ "$KB_STATE" = "$1" ] && return 0
+    KB_STATE=$1
+    [ -d "$UPD" ] || return 0
+    echo "$1" > "$UPD/kb_state.tmp" && own "$UPD/kb_state.tmp" && mv -f "$UPD/kb_state.tmp" "$UPD/kb_state"
+}
+
+# The switch went off, or the screen went off: let go of the button if a keyboard held it.
+kb_drop() {
+    if [ "$KB_HELD" = 1 ]; then
+        KB_HELD=0
+        kb_give_back
+        kb_log "hold released ($1); button: $(kb_who)"
+    fi
+    [ "$KB_STATE" = shown ] && kb_set_state hidden
+    return 0
+}
+
+# Called once a second.
+kb_tick() {
+    if ! kb_enabled; then kb_drop "setting off"; return 0; fi
+    cw_read_screen
+    if [ "$CW_SCREEN" = off ]; then kb_drop "screen off"; return 0; fi
+    KB_N=$((KB_N + 1))
+    [ $((KB_N % KB_EVERY)) -eq 0 ] || return 0
+    _kb_out=$(dumpsys input_method 2>/dev/null)
+    kb_parse "$_kb_out"
+    case "$KB_SHOWN" in
+        true)
+            [ "$KB_HELD" = 1 ] && return 0
+            KB_HELD=1
+            setprop debug.alm.enable false
+            kb_set_state shown
+            if [ "$BETA" = 1 ]; then
+                kb_pkg_of "$KB_UID"
+                kb_log "keyboard open: ime=${KB_IME:-?} app=${KB_PKG:-?} (uid ${KB_UID:-?}); button: $(kb_who)"
+            fi
+            ;;
+        false)
+            kb_set_state hidden
+            [ "$KB_HELD" = 1 ] || return 0
+            KB_HELD=0
+            kb_give_back
+            kb_log "keyboard closed: ime=${KB_IME:-?}; button: $(kb_who)"
+            kb_snapshot
+            ;;
+    esac
 }
 
 # ---------- the tile app ----------
@@ -794,11 +1044,13 @@ rm -f "$PREFS_MARK" "$CW_HIST_MARK"
 # a fresh one. If the app is already running (this script was restarted by hand) it has written its
 # file and keeps it.
 pidof "$PKG" >/dev/null 2>&1 || rm -f "$UPD/screen"
+rm -f "$UPD/kb_state"   # a keyboard can't be showing at boot; the app reads a missing file as "not showing"
 pm grant "$PKG" android.permission.RECORD_AUDIO
 appops set "$PKG" SYSTEM_ALERT_WINDOW allow
 install_tile
 am start-foreground-service -n "$SERVICE" >/dev/null 2>&1
 say "started"
+kb_start_log &
 sleep 3
 cw_due boot
 
@@ -813,12 +1065,15 @@ while true; do
 
     if pidof "$PKG" >/dev/null 2>&1; then
         # While the button is lent to Alexa it stays hers; check_alexa takes it back.
-        [ "$ALEXA_LEFT" -eq 0 ] && setprop debug.alm.enable true
+        # (and while a keyboard is open it stays with Fire TV; kb_tick gives it back)
+        [ "$ALEXA_LEFT" -eq 0 ] && [ "$KB_HELD" != 1 ] && setprop debug.alm.enable true
         alive_run=$((alive_run + 1))
+        if [ "$KB_DEAD_SAID" = 1 ]; then KB_DEAD_SAID=0; kb_log "app is running again"; fi
     else
         # App is gone: Alexa gets the button back at once, then we try to bring the app back.
         setprop debug.alm.enable false
         say "app not running, button handed back to Alexa, restarting app"
+        if [ "$KB_DEAD_SAID" = 0 ]; then KB_DEAD_SAID=1; kb_log "app not running: button handed back to Alexa (keyboard hold: $KB_HELD), restarting app"; fi
         am start-foreground-service -n "$SERVICE" >/dev/null 2>&1
         alive_run=0
         dead=$((dead + 1))
@@ -844,6 +1099,7 @@ while true; do
         check_alexa
         prefs_refresh
         sync_helper
+        kb_tick
         cw_tick
         wait_tick=$((wait_tick + 1))
     done

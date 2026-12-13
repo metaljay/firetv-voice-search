@@ -1,0 +1,7 @@
+Current Input Method Manager state:
+  mMethodList:
+  mCurMethodId=com.amazon.tv.ime/.FireTVIME
+  mCurClient=null mCurSeq=8
+  mCurFocusedWindow=null softInputMode=STATE_UNSPECIFIED|ADJUST_RESIZE
+  mShowRequested=false mShowExplicitlyRequested=false mShowForced=false mInputShown=false
+  mIsInputViewShown=false mStatusIcon=0

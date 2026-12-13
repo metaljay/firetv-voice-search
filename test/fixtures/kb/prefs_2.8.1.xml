@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
+<map>
+    <string name="target">stremio</string>
+    <string name="active_target">stremio</string>
+    <string name="cw_master">1</string>
+    <string name="cw_mode">b</string>
+</map>

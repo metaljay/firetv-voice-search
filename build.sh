@@ -55,6 +55,7 @@ run_tests() {
         "$APP_SRC/com/metaljay/stremiovoice/Versions.java" \
         "$APP_SRC/com/metaljay/stremiovoice/UpdateSchedule.java" \
         "$APP_SRC/com/metaljay/stremiovoice/SettingsModel.java" \
+        "$APP_SRC/com/metaljay/stremiovoice/Beta.java" test/RedactDump.java \
         "$APP_SRC/com/metaljay/stremiovoice/ReleaseNotes.java" \
         "$APP_SRC/com/metaljay/stremiovoice/PackageVerifier.java" \
         "$APP_SRC/com/metaljay/stremiovoice/AssetPicker.java" \
@@ -96,6 +97,8 @@ run_tests() {
     sh test/store_art_test.sh
     echo "== Continue Watching script tests (plain sh)"
     sh test/cw_script_test.sh
+    echo "== Voice typing in keyboards script tests (plain sh)"
+    JAVA="$JAVA" sh test/kb_script_test.sh
     echo "== Boot guard tests (plain sh)"
     sh test/check_whitelist_test.sh
     echo "== Token scan tests (plain sh)"
