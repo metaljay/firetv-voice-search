@@ -1,106 +1,49 @@
-# Voice Search for Fire TV (Stremio, Nuvio, WuPlay, TiviMate, SmartTube and Amazon search)
-
-Hold the voice button on a rooted Fire TV Stick's remote, say a title (or, in TiviMate, a channel; with or without "play"), and your streaming app opens on the results for it. No Alexa conversation and no Amazon results screen in between (unless you ask for Amazon's). Works with **Stremio**, **Nuvio**, **WuPlay**, **TiviMate** (channels, films and series; experimental) and **SmartTube**; you choose the usual one in the **Voice Search** app, and you can say **"on <app>"** to pick another for one search: "Bluey on SmartTube". Apps that have no search of their own (Netflix, Disney+, BBC iPlayer, Channel 4, My5, Prime Video), and Amazon's YouTube app (it opens on a profile's home page, so a search link is lost), are sent to **Amazon's own results screen**, which lists matches from all your apps. Saying just **"Alexa"** hands the next press of the button to real Alexa. It also keeps up to three **Continue Watching** cards for the apps it covers on Amazon's home screen, next to Amazon's own (see [Continue Watching](#continue-watching)).
-
-*(Formerly "Stremio Voice". Existing installs update in place.)*
-
-**On a Fire TV:** you can also find *Voice Search* in [Open Shelf](https://github.com/wingedpanther/openshelf) with install code **64984**.
+<p align="center"><img src="docs/readme/hero.png" alt="Voice Search for Fire TV. Say it. Watch it. Hold the voice button, say a film, show or channel, and your favourite app opens right on it." width="880"></p>
 
 <a href="https://buymeacoffee.com/metaljay"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me a Coffee" height="40"></a>
 
-![The settings screen: an app tile for each app, one Continue Watching switch and four links](docs/settings.png)
+**Free.** Works with Stremio, Nuvio, WuPlay, TiviMate, SmartTube and Amazon's own search. Needs a rooted Fire TV Stick: [is mine suitable?](#root-your-fire-tv)
 
-![The bar while the voice button is held](docs/listening.png)
+## What you get
 
-![The bar after the button is released](docs/searching.png)
+<table>
+<tr>
+<td width="33%" valign="top"><img src="docs/readme/listening.png" alt="The listening bar along the bottom of the TV while the voice button is held"><br><b>01 · Your app, straight away</b><br>Say “Bluey” and Stremio opens on its results for Bluey. No Alexa chat, no Amazon screen in between.</td>
+<td width="33%" valign="top"><img src="docs/readme/pick-row.png" alt="Illustration: a row of matching titles to choose from"><br><b>02 · Pick from a row</b><br>For Nuvio and WuPlay, a row of matching titles appears. Choose one and it opens.</td>
+<td width="33%" valign="top"><img src="docs/readme/continue.png" alt="Illustration: Continue Watching cards on the Fire TV home screen"><br><b>03 · Carry on watching</b><br>Up to three cards on the home screen for whatever you’re part-way through.</td>
+</tr>
+</table>
 
-> **Unofficial and experimental.** Not affiliated with or endorsed by Stremio, Nuvio, WuPlay, TiviMate or Amazon. It installs a system app through Magisk and has been tested on one device. Use it at your own risk.
+<img src="docs/settings.png" alt="The settings screen: a tile for each app, a Continue Watching switch and four buttons" width="440" align="right">
 
-## Why
+**One simple settings screen.** Pick your usual app with one press. Open it from the Voice Search tile, or just say “Voice settings”.
 
-On a stock stick the voice button belongs to Alexa. Say a plain title and you land on Amazon's own results screen. Say "play" and a title, and Alexa asks which service to use. If Stremio, Nuvio, WuPlay or TiviMate is where you watch, none of that gets you there.
+<br clear="right">
 
-## What it does
+## Try saying
 
-- **Hold the voice button:** a bar appears along the bottom of the screen and Alexa's usual listening sounds play.
-- **Let go:** lead-ins and tails such as "play", "watch", "search for" and "on Stremio" are dropped, and the words left are searched in your chosen app, or in the app you named at the end ("Bluey on Stremio", "Peppa Pig on SmartTube", "Frozen in Nuvio"). The chosen app:
-  - **Stremio** opens on its own search results.
-  - **Nuvio** has no way for another app to start a search, so a row of matching posters appears instead (films and TV together, best matches first). Pick one with the remote and Nuvio opens on it. Back closes the row.
-  - **WuPlay** works the same way as Nuvio: pick from the row of posters and WuPlay opens on it. With more than one WuPlay profile, WuPlay may ask who's watching first.
-  - **SmartTube** opens on its own search results (`https://www.youtube.com/results?search_query=<words>`).
-  - **Amazon search** opens Amazon's own results screen, which lists matches from all your apps (including Netflix, Disney+ and the rest). It needs one extra permission, see below.
-  - **TiviMate** (experimental) has no search link, so Voice Search opens TiviMate, goes to TiviMate's own **Search** screen, types your words in, and highlights the best result (films and series first, the title that best matches your words; say "... channel", for example "Bluey channel", to get the live channel instead); press OK to play it. One search covers live channels, films and series (TiviMate shows them in Channels, Movies and Shows rows). It works from any screen. While you are still talking it gets TiviMate ready (opens it and takes it to its menu), so the best match is highlighted about a second after you stop; a dark card, "Searching TiviMate for 'bluey'…", covers the screen while it works, so you see one change instead of TiviMate's screens flicking past. It does this only when nothing's playing: a channel that is playing, or another app such as Netflix, is never left (it then starts after you speak, still quicker than before). A spoken "channel" at the end is dropped ("sky news channel" searches "sky news"), because TiviMate's search wouldn't find the extra word. If TiviMate's screens change in an update, it may stop short of the Search screen; nothing breaks, you just land in TiviMate. **Tip:** in TiviMate's own settings, under **General**, turn off **Turn on last channel on app start** (it's on by default). TiviMate then opens on its menu instead of starting a channel, so a search is smoother and doesn't leave a channel playing.
-- **Choosing the app:** open the **Voice Search** tile in Your Apps & Channels, or hold the voice button and say **"Voice settings"** (or "Voice Search settings"). The screen is one page: a **tile** for each supported app that is installed (with the app's own icon), plus **Amazon** search, which is always there. An app that is switched off (disabled) gets no tile, the same as one that isn't installed. Press a tile and the choice is saved at once; the picked tile is ticked and outlined in blue, and the one under the remote's cursor has a thick white edge. Back closes the screen. If you never choose, it uses whichever supported app is installed (Stremio first, then Nuvio, WuPlay, TiviMate, SmartTube; Amazon search is only used when you choose it). If the app you chose is removed, it falls back the same way.
-- **Support:** the **☕ Support** link at the bottom of the settings screen opens a screen with a QR code (and the address) for my Buy Me a Coffee page, to scan with a phone. It only draws the code: nothing is sent and nothing goes over the network.
-- **Saying the app's name:** always on (2.8 removed its switch). "Bluey on SmartTube" searches SmartTube whatever app you chose. If you name an app that isn't installed, the bar says so ("Stremio isn't installed, searching in Nuvio") and your chosen app is used. If you name an app with no search ("Bluey on Netflix", Disney+, BBC iPlayer, Channel 4 / All 4, My5, YouTube, Prime Video, Amazon), Amazon's results screen opens for it, and the bar says "Netflix can't be searched from here, showing Amazon's results" (if that can't be opened, the app itself is opened instead). For SmartTube, an alternative YouTube client, say "on SmartTube". Speech-to-text spellings such as "smart tube", "tivi mate" and "woo play" are understood.
-- **Saying "Alexa":** a bare "Alexa" (or "Hey Alexa") gives the **next** press of the button to real Alexa: the bar says "Hold the button again and ask Alexa". For 15 seconds the button is Alexa's, then it is Voice Search's again. (Alexa's own text input can't be reached from another app, so it has to be the next press.) Anything else you say after "Alexa" ("Alexa play Bluey") is just searched, as before.
-- **Say nothing:** the bar says "Didn't catch that. Try again" for a few seconds, and nothing else happens.
-- **If the app stops running:** the button goes back to Alexa within about 10 seconds, and the app is restarted.
+| You say | What happens |
+|---|---|
+| “Bluey” | Your usual app opens on Bluey |
+| “Peppa Pig on SmartTube” | SmartTube searches, just this once |
+| “Sky News channel” | TiviMate lines up the live channel: press OK to watch |
+| “The Crown on Netflix” | Amazon’s results open (Netflix can’t be searched directly) |
+| “Alexa” | Your next press goes to Alexa |
+| “Voice settings” | The settings screen opens |
 
-## Continue Watching
+## Install in three steps
 
-From 2.8, Voice Search also puts up to **three cards** at the front of the **Continue watching** row on Amazon's home screen, ahead of Amazon's own. A card shows the title (with "S2 E5" for an episode) on a wide picture; press it and the title opens or resumes in its app. Holding the card's menu button offers **Remove from Continue Watching**.
+1. **Get the app.** Find *Voice Search* in [Open Shelf](https://github.com/wingedpanther/openshelf) with install code **64984**, or download `VoiceSearch.apk` from the [latest release](https://github.com/metaljay/firetv-voice-search/releases/latest).
+2. **Follow the screens.** It checks your stick, fetches the add-on and makes sure it’s genuine. With Magisk 31.1 or later, first allow *Voice Search* in Magisk’s **Superuser** tab (see below).
+3. **Restart and talk.** Hold the voice button and say what you want to watch.
 
-- **Which apps:** Stremio, Nuvio, SmartTube, TiviMate and WuPlay, when they are installed and switched on. Other apps are never read.
-- **Which titles:** the most recently watched across all five, three at most (TiviMate at most one, and it shows the last channel you had on). A series shows its next episode once the current one is nearly finished (95%; Nuvio 90%), otherwise the episode you are part-way through; a finished film shows nothing; anything started for under 30 seconds doesn't count; a title untouched for 30 days drops off; a title you removed stays hidden until you watch it again.
-- **The switch:** **Continue Watching On/Off** on the settings screen. Off takes the cards away again within a minute (Amazon's own cards stay). There are no per-app switches, so the five apps are all covered when it is on.
-- **When it updates:** only while the home screen isn't showing (Amazon's home screen only notices changes made behind its back): when the stick goes to sleep or wakes, shortly after you change the switch or remove a card, and shortly after a covered app saves a different title or episode, which a script checks every 15 seconds. If Amazon changes how its home screen stores the row, Voice Search stops writing and the settings screen says **paused**.
+<img src="docs/readme/setup.png" alt="The Voice Search setup app on a Fire TV" width="560">
 
-What it reads and writes, from the code (`cw/`, run as root by the add-on's `service.sh`):
+**What you need**
 
-- **It reads** each covered app's own record of what you watched, on the stick only: Stremio's `shared_prefs/core.xml`; Nuvio's `watch_progress_recent_preferences.preferences_pb`; WuPlay's `library.preferences_pb`; SmartTube's newest `*_state_updater_data` in `files/app_prefs`; and TiviMate's `TvPlayer.db`, opened read-only for the channel last played. It uses only titles, episodes, positions and picture addresses; stream addresses, logins and playlists are never used. An app that isn't installed, or is disabled, isn't looked at at all.
-- **It writes** the Continue watching row in Amazon's home screen app: one saved cache file (`databases/mbcache.db`), where it adds, updates and removes only its own records, and then sends the home screen Amazon's own "row changed" signal so it redraws. It doesn't restart, patch or disable the home screen app and changes nothing else in it. Amazon's cards are kept as they are.
-- **Where the pictures come from:** the helper draws each card's picture on the stick (the title's artwork with its logo, else the title in letters, else the poster on a blurred copy of itself) and saves it as a small JPEG in `Documents/vs_cw` in shared storage, which is where the home screen app can read it (any app on the stick can read that folder). The artwork is downloaded from the address the app itself saved for the title, falling back to Stremio's picture service (`images.metahub.space`, by the title's IMDb id); SmartTube videos use YouTube's own thumbnails (`i.ytimg.com`), and TiviMate its own channel logo address.
-- **What goes over the network:** the pictures above, and for "next episode" the title's public IMDb id to Cinemeta (`v3-cinemeta.strem.io`), the same catalogue the pick-list uses. Your history itself is never uploaded, and no account or stream address is sent, but the picture servers (`images.metahub.space`, `i.ytimg.com`, and whatever host an app saved a picture on) and Cinemeta see requests for the titles on your cards.
-- **What Amazon's home screen can see:** the card titles and pictures (they are on its own row), and each card's link, which holds only an opaque id: no stream address, no login. Which title and app that id means is kept in Voice Search's own private folder and looked up when you press the card.
-
-## Tested on
-
-| Device | Fire OS | Magisk | Stremio | Nuvio | WuPlay | TiviMate | Language |
-|---|---|---|---|---|---|---|---|
-| Fire TV Stick 4K Max (2nd gen), AFTKRT / karat | 8.1.8.5 | 31.1 | 1.12.0 (`com.stremio.one`) | 1.1.0 (`com.nuvio.tv`, 32-bit build) | 0.9.5-beta (`app.wuplay.androidtv`, 32-bit build) | 5.3.3 (`ar.tvplayer.tv`) | English (UK) |
-
-Nothing else has been tested. Reports from other devices and Fire OS versions are welcome.
-
-## Before you install
-
-- **It installs a privileged system app.** On firmware that differs from the tested one it may do nothing, or the stick may fail to finish booting. Know your way back first: Magisk switches every module off after two failed boots in a row (switch your other modules back on afterwards); over adb as root, create `/data/adb/modules/stremio_voice/remove` and restart; or remove the module folder from recovery.
-- **It takes over the voice button.** While it runs, Alexa voice commands from the remote do not work, except for 15 seconds after you say "Alexa" on its own.
-- **For Amazon search it asks for one more system permission,** `com.amazon.tv.launcher.permission.SHOW_SEARCH_RESULTS`, which lets it open Amazon's own search results screen. It is a platform permission that only system apps on the add-on's whitelist (`privapp-permissions-com.metaljay.stremiovoice.xml`) can hold. Both the app's manifest and that whitelist must list it, because on this firmware a system app asking for a privileged permission that is not whitelisted stops the stick booting; `build.sh` fails the build if the two ever disagree.
-- **It relies on undocumented Fire OS behaviour.** A system update can break it.
-- **Any app on the stick can start a listening session,** because the button broadcast it listens for is not protected. The words it hears are written to the system log.
-- **For TiviMate it turns on a small accessibility helper.** Typing into another app's screen is what Android's accessibility feature is for, and there is no other way into TiviMate. The helper (`TiviMateHelper`) gets events from TiviMate only (Android filters them), and it reads nothing on screen unless TiviMate is in front (the one exception: when you press the voice button with TiviMate chosen, it reads only the *name* of the app in front, to decide whether TiviMate may get ready early). It asks for no extra permission. The add-on switches it on only while TiviMate is the app Voice Search is using, which is the one you chose, or the first installed one if you haven't chosen (it adds one entry to Android's `enabled_accessibility_services` and, if that was the only one, puts `accessibility_enabled` back to what it was) and switches it off when that changes to another app. It acts only from when you press the button until 10 seconds after you speak, and does nothing the rest of the time. (If you say "on TiviMate" while another app is chosen, the helper is switched on for a minute, then off again.) Fire OS may show it in Settings, Accessibility.
-- **"Help" sends nothing by itself.** It shows a QR code; if you scan it and post the issue, the report (device facts and recent log, with the words you said) is public on this project's GitHub page under your account. See [Reporting a problem](#reporting-a-problem).
-- **Continue Watching writes to Amazon's home screen's saved row** (one cache file in the home screen app's storage, only its own cards) and reads what Stremio, Nuvio, WuPlay, SmartTube and TiviMate saved about what you watched, on the stick only. Switch it off any time with **Continue Watching** on the settings screen. See [Continue Watching](#continue-watching).
-- **With Nuvio or WuPlay, the spoken words are sent to Cinemeta** (`v3-cinemeta.strem.io`, the free catalogue Stremio and Nuvio themselves use) to find matching titles.
-- **It checks GitHub for updates** (`api.github.com`, nothing else, nothing sent about you). Switch that off any time with **Check for updates** on the Updates screen. See [Updates](#updates).
-
-## Install
-
-You need a rooted Fire TV with Magisk (see [Root your Fire TV](#root-your-fire-tv)), and at least one of Stremio, Nuvio, WuPlay, TiviMate or SmartTube for Android TV (Amazon search needs none). The Fire TV Stick 4K Max runs 32-bit apps only, so use Nuvio's `armeabi-v7a` build there (WuPlay has one download that holds both 32- and 64-bit code, and the stick picks the 32-bit part itself).
-
-### The easy way: the Voice Search setup app
-
-1. Install the **Voice Search** app: from OpenShelf, or sideload `VoiceSearch.apk` from the [latest release](https://github.com/metaljay/firetv-voice-search/releases/latest).
-2. Open it and follow the screens. It explains that it needs root, then asks Magisk for permission (with **Magisk 31.1 and later**, first open Magisk, go to the **Superuser** tab, press **+** and switch on **Voice Search**, because newer Magisk no longer asks; older Magisk asks on screen after you press the button that says so, so choose **Grant**), warns you what it will do and how to undo it, checks your stick against the one it was tested on, downloads the add-on from this project's GitHub release, checks that it is genuine (it must be signed with the same key as the setup app itself), and hands it to Magisk to install. Choose **Restart now**, or **Later**; Voice Search starts after the restart.
-3. Without root it installs nothing and shows a QR code to the [root guide](#root-your-fire-tv) below.
-
-The setup app asks for the internet permission only, to download from GitHub. Afterwards its tile opens Voice Search's settings, where **Remove** takes it away again.
-
-### The other way: the Magisk zip by hand
-
-Use the module zip (`voice_search.zip`) from a release, or build it yourself as described below. GitHub's automatic source zip is not a module.
-
-In the Magisk app: Modules, Install from storage, pick the zip, restart. Or over adb:
-
-```bash
-ADB="adb -s <stick-address>:5555"
-$ADB push voice_search.zip /data/local/tmp/
-$ADB shell 'su -c "magisk --install-module /data/local/tmp/voice_search.zip"'
-$ADB reboot
-```
-
-Give it about a minute after the restart, then hold the voice button.
+- A Fire TV Stick rooted with Magisk (see [Root your Fire TV](#root-your-fire-tv))
+- Stremio, Nuvio, WuPlay, TiviMate or SmartTube, or none of them and just use Amazon’s search
+- Built and tested on a Fire TV Stick 4K Max (2nd gen), Fire OS 8.1.8.5. People report it working on a 4K Plus and a Cube (3rd gen). [Details](docs/GUIDE.md#tested-on)
 
 ## Root your Fire TV
 
@@ -111,105 +54,24 @@ Voice Search only works on a rooted Fire TV with [Magisk](https://github.com/top
 - **Magisk:** download it only from its official page, <https://github.com/topjohnwu/Magisk>.
 - **Rooting can brick a stick.** Do it at your own risk, read the whole guide for your exact model and Fire OS version first, and know the way back before you start.
 
-## Remove
+## Good to know
 
-- **From the Voice Search app (easiest):** open Voice Search, choose **Remove**, confirm, then **Restart now** (or **Later**). Alexa gets the button back after the restart. Then you can uninstall the **Voice Search** app (`com.metaljay.voicesearchtile`) in Fire TV Settings, Applications; on its own it only offers to set the add-on up again. (While the add-on is installed, an uninstalled copy comes back at the next restart.) If the add-on is installed but switched off, the setup app's **Remove** does the same through Magisk.
-- **Switch off:** create the file `/data/adb/modules/stremio_voice/disable` as root, then restart. Alexa has the button again and the app is gone. The Voice Search tile stays and opens the setup screens.
-- **Switch back on:** delete that file and restart.
-- **If TiviMate was the chosen app when you switched off this way,** the helper's entry stays in Android's accessibility list, and `accessibility_enabled` stays at 1 (the add-on can't clean up while it is off; the entry then points at an app that is gone, and does nothing). Switching the add-on back on and choosing another app removes it, and so does uninstalling (below).
-- **Uninstall for good by hand:** create `/data/adb/modules/stremio_voice/remove` and restart, or remove it in the Magisk app. The helper's entry is taken out of the accessibility list for you (by `uninstall.sh`, shortly after that restart finishes booting). Then uninstall the **Voice Search** app as above.
-- **If the stick won't start:** Magisk's safe mode switches every add-on off after two failed boots in a row.
+- **Alexa steps aside.** While Voice Search is on, the voice button is its own. Say “Alexa” on its own to hand the next press back.
+- **It keeps itself up to date,** but only installs when you choose Install, and you can go back a version. [Updates](docs/GUIDE.md#updates)
+- **Easy to remove:** one Remove button on the settings screen. [Removing](docs/GUIDE.md#removing)
+- **Your viewing history isn’t uploaded.** Some lookups (film details, card pictures) go to public catalogues. [Privacy in full](docs/GUIDE.md#privacy-what-it-reads-writes-and-sends)
 
-## Updates
+> [!NOTE]
+> **Unofficial and experimental.** Not affiliated with or endorsed by Stremio, Nuvio, WuPlay, TiviMate or Amazon. It installs a system app through Magisk and has been tested on one device. Use it at your own risk.
 
-From version 2.3 Voice Search can update itself. **Install 2.3 by hand once, as above; after that, updates come from inside the app.** (If you are on 2.2 or older, install 2.3 by hand one last time.)
+## Want the details?
 
-Open the settings screen (the **Voice Search** tile, or say "Voice settings") and choose **Updates**. When an update is waiting, an **Update ready** button also appears at the top of the settings screen and opens the same page.
-
-- **Checking:** one switch, **Check for updates**, On or Off. On checks weekly. (If you picked Daily or Monthly in an earlier version, that is kept until you use the switch.) **Check now** always works. With no connection, scheduled checks stay quiet and try again later; Check now says it couldn't check.
-- **How you hear about one:** Fire OS shows no pop-up for an app's notification (they only collect in its Notification Center), so a short banner appears along the bottom of the screen ("Voice Search 2.3.1 is ready…"), a card is added to the Notification Center, and the settings screen shows **Update ready**. Nothing is installed until you choose.
-- **The offer:** a plain summary of what changed and **Install**. Press Back to leave it for later. A release whose notes start with "Urgent:" is called an urgent fix. Only full GitHub releases are offered, never pre-releases.
-- **After installing:** choose **Restart now** or **Later**. The update isn't finished until the stick restarts, and the screens say so.
-- **Go back:** the previous version is kept on the stick. **Go back to version X** restores it in one tap, offline, one step back, then asks for a restart. Your settings (which app to search in, whether to check) are kept both ways.
-- **If a new version doesn't start,** the previous one is put back automatically and a notification says so. The stick never restarts by itself; restart when it suits you.
-
-How it stays safe:
-
-- The release zip is signed (as a jar) with the same key that signs the app. The app refuses a download unless every file in it is signed, nothing has been changed, nothing is missing or added, and the signer is exactly its own key. A failed or interrupted download installs nothing and leaves the working version alone.
-- The app has no root and gets no new permission. It hands the checked zip to the add-on's `service.sh`, which runs as root: it checks the zip's SHA-256 again, keeps a copy of the current version, unpacks it with Magisk's own tools into a temporary folder, checks it there, and moves it into place in one step for Magisk to apply at the next restart (so a failed install never leaves a half-installed module), and, when you tap Restart now, restarts. Installing by hand through Magisk still works alongside.
-
-Maintainers: the first paragraph of a release's notes is the summary the TV shows (about 300 characters), so write it for the person holding the remote. Attach `build/voice_search.zip` **and** `build/stremio_voice.zip` (the same file under the old name) to every release, exactly as `build.sh` produces them; they are already signed. Keep attaching both: Voice Search 2.3 and earlier only look for the old name, and the app takes the new name first.
-
-## How it works
-
-1. Fire OS has a built-in switch, the system property `debug.alm.enable`. When it is `true`, a press of the voice button (key code 322) is sent out as a broadcast, `com.amazon.tv.alm.action.KEY_INFO`, once on button-down and once on button-up, instead of starting Alexa.
-2. A small system app (`com.metaljay.stremiovoice`) listens for that broadcast. On button-down it starts the speech-to-text service that ships inside Alexa's own app, a standard Android `RecognitionService`, and shows the bar. On button-up it stops listening.
-3. The words that come back are tidied (`QueryCleaner`: "Alexa, play Peppa Pig please" becomes `peppa pig`). For Stremio they are opened with `stremio:///search?search=<words>`. For Nuvio, which only accepts links to one title, the pick-list (`ResultsActivity`) looks the words up in Cinemeta's film and series catalogues, orders them (`ResultRanker`: popularity first, with a small penalty for weaker name matches) and opens the chosen one with `nuvio://movie/<imdb id>` or `nuvio://series/<imdb id>` (WuPlay: `wuplay://movie/<imdb id>` or `wuplay://series/<imdb id>`).
-4. The Magisk module installs the app in `priv-app`, because the speech service needs a `signature|privileged` permission, and runs a small watchdog every 10 seconds. While the app is alive it keeps the switch on. If the app dies, the switch goes off, Alexa gets the button back, and the app is restarted. The same script looks once a second for an `alexa` file the app leaves in its shared folder (when you say just "Alexa"): it switches the diversion off for 15 seconds, so the next press starts real Alexa, then switches it back on. The switch is read live, which is also why the watchdog's hand-back works at once.
-   Which app gets a search: `Targets.named()` finds a trailing "on/in <app>" in what was said; `VoiceService` uses that app if it is installed, otherwise your chosen one (since 2.8 this is always on). Amazon's results screen (`com.amazon.tv.launcher/.deeplink.activity.SearchResultsDeepLinkActivityDI`) is started with the extras `term`, `text` and `source`.
-5. TiviMate has no search link, so it is driven like a person with a remote, through the accessibility helper (`TiviMateHelper`; `res/xml/tivimate_helper.xml` makes Android send it events from TiviMate only, and the code reads the screen only while TiviMate is in front). The service puts the words in `PendingSearch` and opens TiviMate; the helper then, on each look at TiviMate's screen, does the first thing that fits: fills in the search box (`ACTION_SET_TEXT`, which never raises Amazon's on-screen keyboard), waits until TiviMate's results have settled (a Movies or Shows row has cards and 0.3 s of quiet, else 0.7 s of quiet, at most 3 s, because it adds its rows one at a time; `TiviMatePrewarm.readyToChoose`), then focuses the best card: `ResultChooser` prefers films and series over channels and picks the title that best matches your words (among equal matches, a plain "Sky News" before a prefixed one, then the stick's own country's "UK: Sky News" before other countries'), and saying "channel" at the end ("bluey channel") prefers the channel instead; or clicks the menu's Search item (only when the menu has the remote's focus); or presses Back, at most four times, to reach the menu (the next Back comes as soon as TiviMate's screen has changed, with 0.8 s as a fallback). When the voice button goes down with TiviMate chosen, the service puts a "getting ready" search in `PendingSearch`, opens TiviMate if needed and lets the helper take it to the menu with Search showing: it never clicks Search and never types before the words arrive, because clicking Search on an empty box raises Amazon's keyboard. The words then fill in the same search. `TiviMatePrewarm.shouldPrewarm` decides from the app in front and whether a channel is playing (plus a setting saved by an earlier version, if you had picked Always). A full-screen, non-focusable `TYPE_APPLICATION_OVERLAY` card covers the screen from the words arriving until the match is focused (no new permission). It gives up quietly after 10 seconds. `service.sh` adds or removes the helper's entry in the accessibility list (`a11y_list.sh`, tested with plain `sh`) whenever the chosen app changes, and removes it before staging "Go back" or an automatic revert, since older versions know nothing about it.
-6. Amazon's home screen hides system apps, so the settings screen can't have a tile of its own. Voice Search therefore has a second, ordinary app, the **setup app** (`com.metaljay.voicesearchtile`, in `tile/`, built to `build/VoiceSearch.apk`). Being an ordinary APK, an app store can list it. With the add-on running, its tile opens the settings screen (`TileActivity`). Without it, it opens the setup screens (`SetupActivity`): it asks Magisk for root with `su -c id` (only after a button that says Magisk will ask), warns, checks the stick (`DeviceSupport`: the tested model and Fire OS line), downloads the release zip (`ReleaseFetch`, `AssetPicker`, shared with the main app), proves it genuine against its own signing certificate (`PackageVerifier`), and runs `magisk --install-module`. It asks for the internet permission only. The add-on also carries a copy, which `service.sh` installs at boot only when the setup app is missing or the copy has a higher version code (`tile_check.sh`, never a downgrade, because the app is also installed on its own). The system app has no home-screen entry of its own, so home screens that do show system apps list Voice Search once. Removing: the settings screen's **Remove** sends a `remove` request to `service.sh`, which creates Magisk's own `remove` file; the app itself never gets root.
-7. Early in each boot, `post-fs-data.sh` clears Android's cached details for this app when the app file has changed. Without it, an updated module kept the old version's details: Android trusts its cache while the cache is newer than the app's folder, and through Magisk that folder shows the boot-time clock, which on Fire TV reads 1 Jan 2022.
-
-8. Updates (`UpdatesActivity`, `Updater`, `UpdateJob`): a scheduled job asks GitHub for the latest release about every six hours, and `UpdateSchedule` decides whether a check is due (the Updates screen's one switch saves Weekly or Off, through `SettingsModel`). `PackageVerifier` proves a download genuine before the app asks `service.sh` to install it; the two talk through a `request` and a `status` file in the app's private folder. After an update `service.sh` watches the new version's first two minutes and puts the old one back if the app never runs.
-
-9. Continue Watching (`cw/`, built into `cw.dex`; `ContinueWatching`, `CwStatus` and `CardActivity` in the app): `service.sh` runs the helper as root when it is due (see [Continue Watching](#continue-watching)). One run (`Runner`) reads the covered apps' history (`StremioReader`, `NuvioReader`, `WuPlayReader`, `SmartTubeReader`, `TiviMateReader`), picks at most three titles (`CardPicker`), draws their pictures (`ArtComposer`), and hands the cards to `Engine`, which checks that Amazon's saved row looks as expected before `RowWriter` adds its own records to it and `AndroidSignal` sends the home screen Amazon's own "row changed" signal. The app keeps a private index of the cards; a card's link opens `CardActivity`, which looks the id up and opens the title in its app. The settings screen's one button is `cw_master` in the app's preferences.
-
-There are no hooks, no Zygisk, and no patched or replaced Amazon files. Recognition uses whichever language Alexa is set to on the stick.
-
-## Build
-
-The build script was written on macOS and downloads nothing. It needs a JDK (25 by default; set `JAVA_HOME` to use another), Android build-tools 36.0.0 and `platforms/android-34` (set `ANDROID_HOME` if the SDK is not in `~/Library/Android/sdk`).
-
-```bash
-./build.sh test   # unit tests: word tidying, choosing and naming the app, "Alexa" detection, ordering results, versions, update schedule, release notes, update-zip checks, choosing the download, the accessibility-list edits, the boot-guard check
-./build.sh        # tests, then build/StremioVoice.apk, the setup app build/VoiceSearch.apk (also build/VoiceSearchTile.apk, the same file) and build/voice_search.zip (signed; also copied to build/stremio_voice.zip, the old name)
-```
-
-The first build creates `debug.keystore` (git-ignored). Keep it: updates installed with `adb install -r` must be signed with the same key, and the self-updater only accepts a zip signed with it. If you build your own copy, your key signs your zips, so installs of your build update from your build only; set the repository address in `Updater.java` to your own GitHub project.
-
-For quick changes to the app alone, with no restart once the module is in:
-
-```bash
-$ADB install -r build/StremioVoice.apk
-```
-
-## Checking it is alive
-
-```bash
-$ADB shell getprop debug.alm.enable        # true while the app is running
-$ADB logcat -s VoiceSearch                      # what was heard and what was searched (the add-on's own lines: -s VoiceSearchModule)
-```
-
-## Adding another app
-
-The supported apps are a list in `Targets.java`. An app can be added in one of three ways:
-
-- **It has a search link** that takes words (like Stremio): add an entry with mode `APP_SEARCH` and the link.
-- **It can only open one title by IMDb id** (like Nuvio): add an entry with mode `PICK_LIST`, and its title-link format in `Targets.titleLink()`.
-- **It has no search at all** (like Netflix): add it to `NO_SEARCH` with its package; naming it sends the words to Amazon's results screen, or opens the app.
-- **It has a search screen of its own but no link** (like TiviMate): mode `TYPE_IN_APP`. The words are typed into that screen by an accessibility helper like `TiviMateHelper`, which has to know the app's screens.
-
-Give each entry the `spokenNames` people may say, lower case as speech-to-text writes them ("smart tube"). Pull requests are welcome; please add a case to `test/TargetsTest.java`.
-
-## Reporting a problem
-
-1. **Easiest: the button.** Open the settings screen (the **Voice Search** tile, or say "Voice settings"), choose **Help**, optionally type a few words about what went wrong, and choose **Show the code**. Point your phone's camera at the QR code: GitHub opens a new issue on this project's Issues page with the report filled in. You read it, can change it, and post it with **your own** GitHub account; nothing is sent from the stick. The report holds your stick model, Fire OS version, language, app version, which supported apps are installed, the app chosen, and Voice Search's recent log, **including what was said to the remote**. Addresses (IP, MAC), e-mail addresses, serial numbers and account or user names are removed. A QR code can only hold about 1,400 characters, so the report in the code is shortened: the device facts first, then the newest log lines. The address is also shown on screen if you'd rather type it.
-2. **Or open an issue yourself** on this repository's Issues page: the device, the full Fire OS version, the Magisk version, the module version, and what you did.
-3. **Last resort:** the output of `adb logcat -s VoiceSearch VoiceSearchModule` from a failed attempt.
-
-Maintainers: the report is built by `ReportBuilder` (with `Redactor`) and drawn as a QR code by `ReportActivity`. Handing it on is one method, `ReportSender.send`, which does nothing today; an automatic sender could go there without changing the screen. The repository the code points at is `ReportSender.REPORT_REPO`. `check_no_tokens.sh` fails the build if a GitHub token-like string is in any tracked file.
-
-## Layout
-
-| Path | What |
-|---|---|
-| `build.sh` | test and build script (also runs the boot guard `check_whitelist.sh` and the token scan `check_no_tokens.sh`) |
-| `app/` | the Android app (plain Java; the only library is the QR generator below) |
-| `tile/` | the setup app: the home-screen tile, and the screens that install and remove the add-on |
-| `test/` | plain-Java tests for `QueryCleaner`, `Targets`, `ResultRanker`, `ResultChooser`, `Versions`, `UpdateSchedule`, `SettingsModel` (the settings screen's tiles and switches), `ReleaseNotes`, `PackageVerifier` and `AssetPicker`, `Redactor` and `ReportBuilder`, plus plain-`sh` tests of the accessibility-list edits, the boot guard and the token scan |
-| `module/` | the Magisk module: `module.prop`, `post-fs-data.sh`, `service.sh`, `a11y_list.sh`, `uninstall.sh`, the permission whitelist |
-| `docs/` | screenshots |
+- [Every feature, explained](docs/GUIDE.md#every-feature-explained)
+- [Privacy: what it reads, writes and sends](docs/GUIDE.md#privacy-what-it-reads-writes-and-sends)
+- [Before you install: the risks and the way back](docs/GUIDE.md#before-you-install)
+- [Updates](docs/GUIDE.md#updates) and [removing it](docs/GUIDE.md#removing)
+- [Something not working? Report a problem](docs/GUIDE.md#reporting-a-problem)
+- [How it works, and building it yourself](docs/GUIDE.md#how-it-works)
 
 ## ☕ Support
 
@@ -217,10 +79,6 @@ This is made and looked after in spare time. If it's useful to you, you can [buy
 
 <a href="https://buymeacoffee.com/metaljay"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me a Coffee" height="40"></a>
 
-## Licence
+---
 
-MIT, see [LICENSE](LICENSE). The microphone icon shape is from Google's Material Icons (Apache 2.0). The QR code on the problem-report screen is drawn by [Project Nayuki's QR Code generator library](https://www.nayuki.io/page/qr-code-generator-library) (Java, MIT licence), included unchanged in `app/src/io/nayuki/qrcodegen/` with its licence headers. Stremio, Nuvio, WuPlay, TiviMate, SmartTube, YouTube, Netflix, Alexa and Fire TV are trademarks of their owners.
-
-## A note for Amazon and app makers
-
-This is an unofficial hobby project, made to find shows by voice in the apps people already use. It isn't connected with or endorsed by Amazon or by any of the apps it opens. If you're from Amazon or one of those apps and you'd like something changed, or this project taken down, please [open an issue](https://github.com/metaljay/firetv-voice-search/issues) and I'll respond promptly and happily.
+<sub>Formerly “Stremio Voice” (existing installs update in place). MIT licence: see [LICENSE](LICENSE) and [credits](docs/GUIDE.md#licence-and-credits). [A note for Amazon and app makers](docs/GUIDE.md#a-note-for-amazon-and-app-makers).</sub>

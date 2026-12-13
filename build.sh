@@ -95,6 +95,8 @@ run_tests() {
     sh test/remove_request_test.sh
     echo "== Store listing files and version pins (plain sh)"
     sh test/store_art_test.sh
+    echo "== README and guide links, pictures, root section (plain sh)"
+    sh test/readme_test.sh
     echo "== Continue Watching script tests (plain sh)"
     sh test/cw_script_test.sh
     echo "== Voice typing in keyboards script tests (plain sh)"

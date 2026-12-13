@@ -1,0 +1,30 @@
+<!--
+Render (run from the repo root):
+"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless --hide-scrollbars --force-device-scale-factor=2 --virtual-time-budget=5000 --window-size=1280,720 --screenshot=docs/readme/continue.png file://$PWD/docs/readme/src/continue.html
+Cards copy cw/src/com/metaljay/cw/ArtComposer.java drawPlain + drawLabel (960x540 card: gradient 1B2437 to 0A0F1C, bold white title centred, black pill label top left).
+-->
+<!DOCTYPE html><html><head><meta charset="utf-8"><link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=Newsreader:wght@400&display=swap" rel="stylesheet">
+<style>
+html,body{margin:0}
+body{width:1280px;height:720px;background:linear-gradient(160deg,#101826,#070A12);font-family:Inter,sans-serif;position:relative;overflow:hidden}
+.nav{position:absolute;top:36px;left:72px;display:flex;gap:28px}
+.nav i{display:block;width:70px;height:12px;border-radius:6px;background:#2a3346}
+.nav i:first-child{background:#e8ecf5}
+.hero{position:absolute;top:92px;left:72px;right:72px;height:150px;border-radius:12px;background:#151c2c}
+.lab{position:absolute;top:276px;left:72px;color:#e8ecf5;font-weight:600;font-size:22px}
+.row{position:absolute;top:316px;left:72px;display:flex;gap:20px}
+.cd{width:232px;height:130px;border-radius:10px;position:relative;overflow:hidden;background:linear-gradient(135deg,#1B2437,#0A0F1C);display:flex;align-items:center;justify-content:center;text-align:center;color:#fff;font-weight:700;font-size:25px;line-height:1.1;padding:0 12px;box-sizing:border-box}
+.cd b{position:absolute;top:6px;left:6px;background:rgba(0,0,0,.8);border-radius:4px;padding:1px 9px;font-size:13px}
+.cd.d{background:#171d2b;opacity:.55}
+.row2{position:absolute;top:520px;left:72px;display:flex;gap:20px}.row2 i{display:block;width:232px;height:110px;border-radius:10px;background:#131a28}
+</style></head><body>
+<div class="nav"><i></i><i></i><i></i><i></i></div><div class="hero"></div>
+<div class="lab">Continue watching</div>
+<div class="row">
+<div class="cd"><b>S3 E12</b>Bluey</div>
+<div class="cd"><b>S1 E4</b>Planet Earth</div>
+<div class="cd">Sky News</div>
+<div class="cd d"></div><div class="cd d"></div>
+</div>
+<div class="row2"><i></i><i></i><i></i><i></i><i></i></div>
+</body></html>

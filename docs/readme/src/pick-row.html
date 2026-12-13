@@ -1,0 +1,29 @@
+<!--
+Render (run from the repo root):
+"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless --hide-scrollbars --force-device-scale-factor=2 --virtual-time-budget=5000 --window-size=1280,720 --screenshot=docs/readme/pick-row.png file://$PWD/docs/readme/src/pick-row.html
+Matches app/src/com/metaljay/stremiovoice/ResultsActivity.java; 1 dp = 1.3333 px (1920x1080 TV), so 960x540 dp.
+-->
+<!DOCTYPE html><html><head><meta charset="utf-8"><link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=Newsreader:wght@400&display=swap" rel="stylesheet">
+<style>
+:root{--u:1.3333px}
+html,body{margin:0}
+body{width:1280px;height:720px;background:#0B0F1A;font-family:Inter,sans-serif;overflow:hidden;position:relative}
+.h{position:absolute;left:calc(72*var(--u));top:calc(40*var(--u));color:#fff;font-weight:700;font-size:calc(28*var(--u))}
+.t{position:absolute;left:calc(72*var(--u));top:calc(86*var(--u));color:#A9B4C8;font-size:calc(17*var(--u))}
+.row{position:absolute;left:calc(72*var(--u));top:calc(140*var(--u));display:flex;zoom:.8;transform-origin:left top}
+.c{width:calc(148*var(--u));padding:calc(6*var(--u));margin-right:calc(20*var(--u));border-radius:calc(14*var(--u));box-sizing:content-box;margin-bottom:0}
+.c.f{outline:calc(4*var(--u)) solid #fff;outline-offset:calc(-4*var(--u));transform:scale(1.06)}
+.p{width:calc(136*var(--u));height:calc(204*var(--u));border-radius:calc(10*var(--u));display:flex;align-items:center;justify-content:center;text-align:center;padding:0 calc(12*var(--u));box-sizing:border-box;font-weight:700;font-size:calc(22*var(--u));line-height:1.15;color:#fff}
+.n{color:#fff;font-size:calc(16*var(--u));margin-top:calc(8*var(--u));line-height:1.2}
+.m{color:#A9B4C8;font-size:calc(13*var(--u))}
+</style></head><body>
+<div class="h">Results for “bluey”</div>
+<div class="t">Choose one to open in Nuvio. Back to close.</div>
+<div class="row">
+<div class="c f"><div class="p" style="background:#2E7DD7">Bluey</div><div class="n">Bluey</div><div class="m">2018 · TV</div></div>
+<div class="c"><div class="p" style="background:#E0833A">Bluey’s Big Play</div><div class="n">Bluey’s Big Play</div><div class="m">2023 · Film</div></div>
+<div class="c"><div class="p" style="background:#3E9B7B">Bluey Minisodes</div><div class="n">Bluey Minisodes</div><div class="m">2024 · TV</div></div>
+<div class="c"><div class="p" style="background:#6A5BC2">Blue Planet</div><div class="n">Blue Planet</div><div class="m">2001 · TV</div></div>
+<div class="c"><div class="p" style="background:#C2485E">Blue Lights</div><div class="n">Blue Lights</div><div class="m">2023 · TV</div></div>
+<div class="c"><div class="p" style="background:#2A9DB0">Blue Beetle</div><div class="n">Blue Beetle</div><div class="m">2023 · Film</div></div>
+</div></body></html>
