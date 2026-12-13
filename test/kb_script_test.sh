@@ -30,13 +30,21 @@ props() { wc -l < "$PROPS" | tr -d ' '; }
 lastprop() { tail -n 1 "$PROPS"; }
 ALIVE=1
 pidof() { [ "$ALIVE" = 1 ] && echo 4242; }
-DUMP="$FX/dumpsys_hidden.txt"; DUMPS="$TMP/dumps"; : > "$DUMPS"
+DUMP="$FX/dumpsys_shown.txt"; DUMPS="$TMP/dumps"; : > "$DUMPS"
 dumpsys() { echo "$1" >> "$DUMPS"; cat "$DUMP"; }
 dumps() { wc -l < "$DUMPS" | tr -d ' '; }
 CMDS="$TMP/cmds"; : > "$CMDS"
 cmd() { echo x >> "$CMDS"; printf 'package:com.other.app uid:10254\npackage:com.stremio.one uid:10255\npackage:com.x uid:102550\n'; }
+STUB_EMIT=""
 logcat() {
     case "$*" in
+        *"-s IME-FireTVIME:I -T 1"*)
+            if [ -n "$STUB_EMIT" ]; then
+                sleep 1
+                echo "12-13 11:34:00.598 I/IME-FireTVIME( 1792): Voice input is disabled since user's locale = en_GB is not supported"
+                echo "12-13 11:34:00.616 I/IME-FireTVIME( 1792): Input method window is visible to user"
+            fi
+            sleep 20 ;;
         *"-s VoiceSearch:I"*) echo "01-01 00:00:01 I/VoiceSearch( 1): press: keyboard shown"; echo "01-01 00:00:02 I/VoiceSearch( 1): heard: \"x\" Bearer $BEARER_VAL" ;;
         *) echo "01-01 00:00:00 I/Alexa: heard something"; echo "01-01 00:00:00 I/Other: nothing"; echo "01-01 00:00:00 I/InputMethod: shown"
            echo "01-01 00:00:00 D/ALM( 9): button routed"; echo "01-01 00:00:00 D/almost( 9): not the button" ;;
@@ -49,15 +57,21 @@ settings() { echo "com.amazon.tv.ime/.FireTVIME"; }
 
 ALEXA_LEFT=0; KB_HELD=0; PV_KB=""; BETA=1; ALEXA_WINDOW=15; RUN_VER=2.8.90; RUN_CODE=15
 eval "$(extract cw_read_screen)"
-for f in kb_enabled kb_forget_state kb_release_close redact_extra kb_rotate kb_log kb_start_log kb_snapshot kb_parse kb_pkg_of kb_who kb_give_back kb_set_state kb_drop kb_tick check_alexa redact_stream do_savelog; do
+for f in kb_is_logcat kb_reader_loop kb_reader_start kb_reader_stop kb_enabled kb_forget_state kb_release_close redact_extra kb_rotate kb_log kb_start_log kb_snapshot kb_parse kb_pkg_of kb_who kb_give_back kb_set_state kb_drop kb_tick check_alexa redact_stream do_savelog; do
     [ -n "$(extract $f)" ] || { echo "FAIL could not find $f in service.sh"; exit 1; }
     eval "$(extract $f)"
 done
 # the variables the section starts with
-KB_EVERY=1; KB_N=0; KB_STATE=""; KB_LOG_MAX=524288; KB_DEAD_SAID=0; KB_GRACE=2; KB_GRACE_LEFT=0; KB_BAD=0
+KB_N=0; KB_STATE=""; KB_LOG_MAX=524288; KB_DEAD_SAID=0; KB_GRACE=2; KB_GRACE_LEFT=0; KB_NEXT=0; KB_START_SAID=0
 echo on > "$UPD/screen"
 
-reset() { : > "$PROPS"; : > "$DUMPS"; : > "$CMDS"; ALIVE=1; ALEXA_LEFT=0; KB_HELD=0; KB_STATE=""; KB_N=0; KB_GRACE_LEFT=0; KB_BAD=0; KB_EVERY=1; PV_KB=1; BETA=1; DUMP="$FX/dumpsys_hidden.txt"; echo on > "$UPD/screen"; rm -f "$UPD/kb_state" "$UPD"/kb.log*; }
+KB_RAW="$TMP/raw"; KB_LCPID="$TMP/lc.pid"; KB_READER=""
+RAWSET() { echo "$1" > "$KB_RAW"; }
+# a stand-in for the logcat reader: any live process will do for the "is it alive" check
+FAKES=""
+fake_reader() { [ -n "$KB_READER" ] && kill "$KB_READER" 2>/dev/null; sleep 300 & KB_READER=$!; FAKES="$FAKES $KB_READER"; }
+trap 'kill $FAKES $KB_READER 2>/dev/null; rm -rf "$TMP"' EXIT
+reset() { : > "$PROPS"; : > "$DUMPS"; : > "$CMDS"; ALIVE=1; ALEXA_LEFT=0; KB_HELD=0; KB_STATE=""; KB_N=0; KB_GRACE_LEFT=0; KB_NEXT=0; KB_START_SAID=0; PV_KB=1; BETA=1; fake_reader; RAWSET hidden; echo on > "$UPD/screen"; rm -f "$UPD/kb_state" "$UPD"/kb.log*; }
 
 # ---- the parse, with the real lines from the stick
 reset
@@ -77,7 +91,7 @@ check "uid -> package: empty uid" "" "$KB_PKG"
 
 # ---- shown -> the button goes to Fire TV
 reset
-DUMP="$FX/dumpsys_shown.txt"
+RAWSET shown
 kb_tick
 check "shown: debug.alm.enable false" "debug.alm.enable=false" "$(lastprop)"
 check "shown: held" 1 "$KB_HELD"
@@ -88,7 +102,7 @@ check "shown: kb.log names keyboard, app and who has the button" 1 "$(grep -c 'k
 kb_tick; kb_tick
 check "still shown: no more setprop and no more package lookups" "1 1" "$(props) $(wc -l < "$CMDS" | tr -d ' ')"
 # ---- hidden again -> back to us
-DUMP="$FX/dumpsys_hidden.txt"
+RAWSET hidden
 kb_tick; kb_tick; kb_tick
 check "hidden: debug.alm.enable true" "debug.alm.enable=true" "$(lastprop)"
 check "hidden: not held" 0 "$KB_HELD"
@@ -104,24 +118,24 @@ ALEXA_LEFT=3; : > "$UPD/alexa"
 check_alexa
 check "Alexa lent: window starts" "debug.alm.enable=false 15" "$(lastprop) $ALEXA_LEFT"
 ALEXA_LEFT=3
-DUMP="$FX/dumpsys_shown.txt"; kb_tick
+RAWSET shown; kb_tick
 check "Alexa lent + keyboard: held" 1 "$KB_HELD"
 check_alexa; check_alexa; check_alexa
 check "Alexa window ends while the keyboard is open: no setprop true" "0 false" "$ALEXA_LEFT $(grep -c 'alm.enable=true' "$PROPS" | sed 's/^0$/false/;s/^[1-9].*/true/')"
-DUMP="$FX/dumpsys_hidden.txt"; kb_tick; kb_tick; kb_tick
+RAWSET hidden; kb_tick; kb_tick; kb_tick
 check "Alexa over, keyboard closes: button returns" "debug.alm.enable=true" "$(lastprop)"
 # keyboard closes while Alexa is still lent
 reset
-ALEXA_LEFT=5; DUMP="$FX/dumpsys_shown.txt"; kb_tick; DUMP="$FX/dumpsys_hidden.txt"; kb_tick; kb_tick; kb_tick
+ALEXA_LEFT=5; RAWSET shown; kb_tick; RAWSET hidden; kb_tick; kb_tick; kb_tick
 check "keyboard closes while Alexa still has the button: not returned early" "debug.alm.enable=false 0" "$(lastprop) $(grep -c 'alm.enable=true' "$PROPS")"
 check_alexa; ALEXA_LEFT=1; check_alexa
 check "then the Alexa window's own give-back works" "debug.alm.enable=true" "$(lastprop)"
 
 # ---- the app dies while the keyboard is shown
 reset
-DUMP="$FX/dumpsys_shown.txt"; kb_tick
+RAWSET shown; kb_tick
 ALIVE=0
-DUMP="$FX/dumpsys_hidden.txt"; kb_tick; kb_tick; kb_tick
+RAWSET hidden; kb_tick; kb_tick; kb_tick
 check "app dead when the keyboard closes: button not given to a dead app" "0 0" "$KB_HELD $(grep -c 'alm.enable=true' "$PROPS")"
 check "app dead: kb_state still follows" hidden "$(cat "$UPD/kb_state")"
 check "kb_who with the app dead" "Fire OS (app not running)" "$(kb_who)"
@@ -129,28 +143,82 @@ check "kb_who with the app dead" "Fire OS (app not running)" "$(kb_who)"
 # ---- switch off, screen off, interval
 reset
 PV_KB=0
-DUMP="$FX/dumpsys_shown.txt"; kb_tick; kb_tick
-check "switch off: no dumpsys call" 0 "$(dumps)"
+RAWSET shown; kb_tick; kb_tick
+check "switch off: no dumpsys call, no reader" "0 " "$(dumps) $KB_READER"
 check "switch off: nothing set" 0 "$(props)"
 PV_KB=1; kb_tick
+check "switch on again: a fresh reader is started" yes "$([ -n "$KB_READER" ] && kill -0 "$KB_READER" 2>/dev/null && echo yes)"
+RAWSET shown; kb_tick
 check "switch on: held" 1 "$KB_HELD"
 PV_KB=0; kb_tick
 check "switch turned off while held: the button is released" "0 debug.alm.enable=true" "$KB_HELD $(lastprop)"
 check "switch turned off: the kb_state file is removed" "no" "$([ -e "$UPD/kb_state" ] && echo yes || echo no)"
 reset
-echo off > "$UPD/screen"; DUMP="$FX/dumpsys_shown.txt"; kb_tick
+echo off > "$UPD/screen"; RAWSET shown; kb_tick
 check "screen off: no dumpsys call" 0 "$(dumps)"
 reset
-PV_KB=""; BETA=0; kb_tick
-check "nothing saved, release: off, no dumpsys call" 0 "$(dumps)"
+PV_KB=""; BETA=0; RAWSET shown; kb_tick
+check "nothing saved, release: off, not held" 0 "$KB_HELD"
 PV_KB=""; BETA=1; kb_tick
-check "nothing saved, beta: on" 1 "$(dumps)"
+RAWSET shown; kb_tick
+check "nothing saved, beta: on, held" 1 "$KB_HELD"
 reset
-KB_EVERY=2; kb_tick; kb_tick; kb_tick; kb_tick
-check "KB_EVERY=2: one dumpsys call every second tick" 2 "$(dumps)"
-reset
-BETA=0; DUMP="$FX/dumpsys_shown.txt"; kb_tick; DUMP="$FX/dumpsys_hidden.txt"; kb_tick; kb_tick; kb_tick
+BETA=0; RAWSET shown; kb_tick; RAWSET hidden; kb_tick; kb_tick; kb_tick
 check "release build: works, writes no kb.log" "debug.alm.enable=true no" "$(lastprop) $([ -e "$KBLOG" ] && echo yes || echo no)"
+
+# ---- no polling, no dumpsys per tick; one on an open only
+reset
+RAWSET hidden; kb_tick; kb_tick; kb_tick; kb_tick; kb_tick
+check "no keyboard: five ticks, no dumpsys" 0 "$(dumps)"
+RAWSET shown; kb_tick; kb_tick; kb_tick; kb_tick; kb_tick
+check "keyboard open: one dumpsys for the open, none for the ticks after" 1 "$(dumps)"
+reset
+RAWSET shown; kb_tick; kb_tick; RAWSET shown; kb_tick
+check "shown twice: still one hold, one setprop, one dumpsys" "1 1 1" "$KB_HELD $(props) $(dumps)"
+reset
+BETA=0; RAWSET shown; kb_tick
+check "release build: no dumpsys at all, even on an open" "1 0" "$KB_HELD $(dumps)"
+
+# ---- the reader itself: its lines make the state, and the voice-input lines reach kb.log
+reset
+printf '%s\n' \
+  "12-13 11:34:00.595 I/IME-FireTVIME( 1792): onStartInputView, restarting=false" \
+  "12-13 11:34:00.598 I/IME-FireTVIME( 1792): Voice input is disabled since user's locale = en_GB is not supported" \
+  "12-13 11:34:00.616 I/IME-FireTVIME( 1792): Input method window is visible to user" \
+  "12-13 11:34:00.746 I/IME-FireTVIME( 1792): Input method window is visible to user" | kb_reader_loop
+check "reader: visible (twice) -> shown" shown "$(cat "$KB_RAW")"
+check "reader: the voice-input line is in kb.log with its reason" 1 "$(grep -c "keyboard says: Voice input is disabled since user's locale = en_GB is not supported" "$KBLOG")"
+check "reader: onStartInputView is in kb.log" 1 "$(grep -c 'keyboard says: onStartInputView, restarting=false' "$KBLOG")"
+printf '%s\n' "12-13 11:34:06.744 I/IME-FireTVIME( 1792): Input method window is hidden from user" | kb_reader_loop
+check "reader: hidden -> hidden" hidden "$(cat "$KB_RAW")"
+reset
+BETA=0
+printf '%s\n' "12-13 11:34:00.598 I/IME-FireTVIME( 1792): Voice input is disabled since x" | kb_reader_loop
+check "reader: a release build writes no kb.log" no "$([ -e "$KBLOG" ] && echo yes || echo no)"
+
+# ---- the real start and stop, with a stand-in logcat that prints the sample lines
+STUB_EMIT=1
+reset
+kill "$KB_READER"; KB_READER=""
+kb_tick
+check "setting on: the reader is started" "yes" "$([ -n "$KB_READER" ] && kill -0 "$KB_READER" 2>/dev/null && echo yes)"
+check "reader start is logged" 1 "$(grep -c 'keyboard watcher started' "$KBLOG")"
+_rd=$KB_READER; sleep 2
+check "the reader's lines arrive: the keyboard shows, kb.log has the reason" "shown 1" "$(cat "$KB_RAW") $(grep -c 'Voice input is disabled' "$KBLOG")"
+kb_tick
+check "next tick: held, from the real reader" "1 debug.alm.enable=false" "$KB_HELD $(lastprop)"
+_lc=$(cat "$KB_LCPID")
+PV_KB=0; kb_tick; sleep 1
+check "setting off: reader and its logcat are gone" "gone gone" "$(kill -0 "$_rd" 2>/dev/null && echo alive || echo gone) $(kill -0 "$_lc" 2>/dev/null && echo alive || echo gone)"
+check "setting off: raw and kb_state files removed, button released" "no no 0" "$([ -e "$KB_RAW" ] && echo yes || echo no) $([ -e "$UPD/kb_state" ] && echo yes || echo no) $KB_HELD"
+check "setting off: no dumpsys polling at all (only the one open)" 1 "$(dumps)"
+reset
+kill "$KB_READER"; KB_READER=""
+kb_reader_start_orig=$(extract kb_reader_start)
+kb_reader_start() { return 1; }
+kb_tick
+check "reader can't start: logged once, nothing held" "0 1" "$KB_HELD $(grep -c "couldn't start" "$KBLOG")"
+eval "$kb_reader_start_orig"
 
 # ---- kb.log: start lines and rotation
 reset
@@ -164,8 +232,8 @@ KB_LOG_MAX=524288
 
 # ---- grace on close, and an unreadable dumpsys
 reset
-DUMP="$FX/dumpsys_shown.txt"; kb_tick
-DUMP="$FX/dumpsys_hidden.txt"; kb_tick
+RAWSET shown; kb_tick
+RAWSET hidden; kb_tick
 check "closed: held through the grace (no button back at once)" "1 1 shown" "$KB_HELD $(props) $(cat "$UPD/kb_state")"
 check "closed: kb.log says grace" 1 "$(grep -c 'keyboard closed (grace' "$KBLOG")"
 kb_tick
@@ -175,28 +243,23 @@ check "closed 2 s: released, button back to Voice Search" "0 debug.alm.enable=tr
 check "grace over: kb.log says who has the button" 1 "$(grep -c 'hold over; button: Voice Search' "$KBLOG")"
 check "grace over: kb_state hidden" hidden "$(cat "$UPD/kb_state")"
 reset
-DUMP="$FX/dumpsys_shown.txt"; kb_tick
-DUMP="$FX/dumpsys_hidden.txt"; kb_tick
-DUMP="$FX/dumpsys_shown.txt"; kb_tick; kb_tick; kb_tick; kb_tick
+RAWSET shown; kb_tick
+RAWSET hidden; kb_tick
+RAWSET shown; kb_tick; kb_tick; kb_tick; kb_tick
 check "keyboard back within the grace: still held, nothing set again" "1 1 shown" "$KB_HELD $(props) $(cat "$UPD/kb_state")"
 check "back within the grace: no snapshot, no release line" 0 "$(grep -c 'hold over' "$KBLOG")"
-DUMP="$FX/dumpsys_hidden.txt"; kb_tick; kb_tick; kb_tick
+RAWSET hidden; kb_tick; kb_tick; kb_tick
 check "then a real close still releases" "0 debug.alm.enable=true" "$KB_HELD $(lastprop)"
+# ---- the reader dies while held
 reset
-DUMP="$FX/dumpsys_shown.txt"; kb_tick
-DUMP="$TMP/unreadable.txt"; echo "nothing useful" > "$DUMP"
-kb_tick; kb_tick; kb_tick; kb_tick
-check "dumpsys unreadable 4 times: still held" "1 1" "$KB_HELD $(props)"
+RAWSET shown; kb_tick
+kill "$KB_READER"; wait "$KB_READER" 2>/dev/null
 kb_tick
-check "dumpsys unreadable 5 times: released and logged" "0 debug.alm.enable=true 1" "$KB_HELD $(lastprop) $(grep -c 'unreadable 5 times' "$KBLOG")"
+check "reader died while held: released, button back, logged" "0 debug.alm.enable=true 2" "$KB_HELD $(lastprop) $(grep -c 'watcher stopped' "$KBLOG")"
+check "reader died: kb_state hidden" hidden "$(cat "$UPD/kb_state")"
+
 reset
-DUMP="$FX/dumpsys_shown.txt"; kb_tick
-DUMP="$TMP/unreadable.txt"; kb_tick; kb_tick; kb_tick
-DUMP="$FX/dumpsys_shown.txt"; kb_tick
-DUMP="$TMP/unreadable.txt"; kb_tick; kb_tick; kb_tick; kb_tick
-check "a readable answer resets the unreadable count" 1 "$KB_HELD"
-reset
-BETA=1; DUMP="$FX/dumpsys_shown.txt"; kb_tick; DUMP="$FX/dumpsys_hidden.txt"; kb_tick; kb_tick; kb_tick
+BETA=1; RAWSET shown; kb_tick; RAWSET hidden; kb_tick; kb_tick; kb_tick
 check "snapshot filter: alm as a word and ALM stay, 'almost' goes" "1 0" "$(grep -c 'D/ALM' "$KBLOG") $(grep -c 'D/almost' "$KBLOG")"
 
 # ---- savelog redaction: the sed filter against the app's Redactor

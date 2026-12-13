@@ -552,14 +552,21 @@ check_alexa() {
 # ---------- voice typing in keyboards ----------
 
 # While an on-screen keyboard is showing, the voice button goes to Fire TV (so the keyboard's own voice
-# typing works) instead of to Voice Search. Once a second, only when the setting is on and the screen is
-# on, dumpsys input_method is read ONCE and its "mInputShown=" says whether a keyboard is showing.
-KB_EVERY=1        # look every this-many seconds (2 would halve the cost)
+# typing works) instead of to Voice Search. While the setting is on, ONE background reader follows the
+# Amazon keyboard's own lines in the system log ("Input method window is visible to user" / "hidden from
+# user") and writes shown or hidden to a state file; kb_tick reads that file once a second with the shell's
+# own "read" (no program is started). Only Amazon's keyboard (FireTVIME) is watched. dumpsys input_method
+# is NOT polled (each call makes the keyboard and the focused app dump themselves, which cost the stick 3
+# to 13 points of CPU); it is run once, on an open, to log the keyboard and the app.
 KB_N=0            # calls so far
 KB_HELD=0         # 1: a keyboard is showing and the button is held with Fire TV
 KB_GRACE=2        # seconds the hold lasts after the keyboard seems to close (Fire TV's voice overlay can hide it briefly)
 KB_GRACE_LEFT=0   # seconds of that grace still to go; 0 when not in grace
-KB_BAD=0          # polls in a row, while held, with no readable mInputShown
+KB_RAW=/data/adb/stremio_voice_kb_raw       # shown or hidden, written by the reader (root's own folder: never a link the app could plant)
+KB_LCPID=/data/adb/stremio_voice_kb_lc.pid  # the reader's logcat, so it can be stopped
+KB_READER=""      # pid of the reader (the loop reading logcat); empty when none
+KB_NEXT=0         # the earliest call at which the reader may be started again
+KB_START_SAID=0   # 1: "can't start" has been logged
 KB_STATE=""       # what was last written to the app's "kb_state" file: shown or hidden
 KB_SHOWN=""; KB_IME=""; KB_UID=""; KB_PKG=""   # the last parse (kb_parse)
 KBLOG="$UPD/kb.log"        # beta only; the app's folder, owned like module.log
@@ -601,6 +608,7 @@ kb_start_log() {
     kb_log "start: model=$(getprop ro.product.model) fireos=$(getprop ro.build.version.name) display=$(getprop ro.build.display.id) android=$(getprop ro.build.version.release) locale=$(getprop persist.sys.locale)"
     kb_log "start: ime list: $(ime list -s 2>/dev/null | tr '\n' ' ')"
     kb_log "start: current ime: $(settings get secure default_input_method 2>/dev/null)"
+    kb_log "start: only Amazon's keyboard (IME-FireTVIME log lines) is watched; other keyboards never hold the button"
 }
 
 # The filtered system log, after a keyboard that held the button has closed (beta only).
@@ -683,7 +691,7 @@ kb_set_state() {
 
 # The switch went off, or the screen went off: let go of the button if a keyboard held it.
 kb_drop() {
-    KB_GRACE_LEFT=0; KB_BAD=0
+    KB_GRACE_LEFT=0
     if [ "$KB_HELD" = 1 ]; then
         KB_HELD=0
         kb_give_back
@@ -709,60 +717,104 @@ kb_release_close() {
     kb_snapshot
 }
 
+# Is this process a logcat? (Only checked where /proc can tell, so a stale pid number that something else
+# has since taken is never killed.)
+kb_is_logcat() {
+    [ -r "/proc/$1/cmdline" ] || return 0
+    grep -q logcat "/proc/$1/cmdline" 2>/dev/null
+}
+
+# What the reader does with each line the Amazon keyboard logs. The window lines make the state; the
+# voice-input and start lines go to kb.log (beta), because they say why voice typing is or isn't there.
+kb_reader_loop() {
+    while IFS= read -r _kr_l; do
+        case "$_kr_l" in
+            *"Input method window is visible to user"*) echo shown > "$KB_RAW" ;;
+            *"Input method window is hidden from user"*) echo hidden > "$KB_RAW" ;;
+            *"Voice input is"*|*"onStartInputView"*) kb_log "keyboard says: ${_kr_l#*: }" ;;
+        esac
+    done
+}
+
+# Starts the reader: logcat from now on (-T 1), the keyboard's tag only. Never clears the system log.
+kb_reader_start() {
+    command -v logcat >/dev/null 2>&1 || return 1
+    rm -f "$KB_RAW" "$KB_LCPID"
+    { logcat -v time -s IME-FireTVIME:I -T 1 2>/dev/null & echo $! > "$KB_LCPID"; wait; } | kb_reader_loop &
+    KB_READER=$!
+    return 0
+}
+
+# Stops the reader and forgets what it wrote.
+kb_reader_stop() {
+    _ks_p=""
+    [ -f "$KB_LCPID" ] && read -r _ks_p < "$KB_LCPID"
+    case "$_ks_p" in
+        ""|*[!0-9]*) ;;
+        *) kb_is_logcat "$_ks_p" && kill "$_ks_p" 2>/dev/null ;;
+    esac
+    [ -n "$KB_READER" ] && kill "$KB_READER" 2>/dev/null
+    KB_READER=""
+    rm -f "$KB_LCPID" "$KB_RAW"
+}
+
 # Called once a second. A close is only believed after KB_GRACE seconds, counted in these calls (not
 # the clock): Fire TV's own voice overlay can hide the keyboard for a moment while it is dictating.
 kb_tick() {
-    if ! kb_enabled; then kb_drop "setting off"; kb_forget_state; return 0; fi
+    if ! kb_enabled; then
+        if [ -n "$KB_READER" ] || [ -e "$KB_RAW" ]; then kb_reader_stop; fi
+        kb_drop "setting off"; kb_forget_state
+        return 0
+    fi
+    KB_N=$((KB_N + 1))
+    # The reader has died (kill -0 is the shell's own): let go of the button, try again in 10 seconds.
+    if [ -n "$KB_READER" ] && ! kill -0 "$KB_READER" 2>/dev/null; then
+        KB_READER=""; KB_NEXT=$((KB_N + 10))
+        rm -f "$KB_RAW" "$KB_LCPID"   # what it last wrote is no longer news
+        say "keyboard watcher stopped"
+        kb_log "keyboard watcher stopped"
+        kb_drop "keyboard watcher stopped"
+    fi
+    if [ -z "$KB_READER" ] && [ "$KB_N" -ge "$KB_NEXT" ]; then
+        if kb_reader_start; then
+            kb_log "keyboard watcher started"
+        else
+            KB_NEXT=$((KB_N + 30))
+            if [ "$KB_START_SAID" = 0 ]; then KB_START_SAID=1; say "keyboard watcher couldn't start"; kb_log "keyboard watcher couldn't start (no logcat); the keyboard won't hold the button"; fi
+        fi
+    fi
     cw_read_screen
     if [ "$CW_SCREEN" = off ]; then kb_drop "screen off"; return 0; fi
-    KB_N=$((KB_N + 1))
-    if [ $((KB_N % KB_EVERY)) -eq 0 ]; then
-        _kb_out=$(dumpsys input_method 2>/dev/null)
-        kb_parse "$_kb_out"
-        case "$KB_SHOWN" in
-            true)
-                KB_BAD=0
-                if [ "$KB_HELD" = 1 ]; then
-                    if [ "$KB_GRACE_LEFT" -gt 0 ]; then
-                        KB_GRACE_LEFT=0
-                        kb_log "keyboard back within the grace: the hold carries on"
-                    fi
-                    return 0
-                fi
+    _kb_raw=""
+    [ -f "$KB_RAW" ] && read -r _kb_raw < "$KB_RAW"
+    case "$_kb_raw" in
+        shown)
+            if [ "$KB_GRACE_LEFT" -gt 0 ]; then
+                KB_GRACE_LEFT=0
+                kb_log "keyboard back within the grace: the hold carries on"
+            fi
+            if [ "$KB_HELD" != 1 ]; then
                 KB_HELD=1
                 setprop debug.alm.enable false
                 kb_set_state shown
                 if [ "$BETA" = 1 ]; then
+                    # The one dumpsys, on an open only: which keyboard, and which app (by uid).
+                    kb_parse "$(dumpsys input_method 2>/dev/null)"
                     kb_pkg_of "$KB_UID"
                     kb_log "keyboard open: ime=${KB_IME:-?} app=${KB_PKG:-?} (uid ${KB_UID:-?}); button: $(kb_who)"
                 fi
+            fi
+            return 0
+            ;;
+        hidden)
+            if [ "$KB_HELD" != 1 ]; then kb_set_state hidden; return 0; fi
+            if [ "$KB_GRACE_LEFT" -eq 0 ]; then
+                KB_GRACE_LEFT=$KB_GRACE
+                kb_log "keyboard closed (grace ${KB_GRACE} s): ime=${KB_IME:-?}; button: $(kb_who)"
                 return 0
-                ;;
-            false)
-                KB_BAD=0
-                if [ "$KB_HELD" != 1 ]; then kb_set_state hidden; return 0; fi
-                if [ "$KB_GRACE_LEFT" -eq 0 ]; then
-                    KB_GRACE_LEFT=$KB_GRACE
-                    kb_log "keyboard closed (grace ${KB_GRACE} s): ime=${KB_IME:-?}; button: $(kb_who)"
-                    return 0
-                fi
-                ;;
-            *)
-                # Nothing readable. Held for 5 polls in a row like that: let go, so a button
-                # can never stay with Fire TV because dumpsys stopped answering.
-                if [ "$KB_HELD" = 1 ]; then
-                    KB_BAD=$((KB_BAD + 1))
-                    if [ "$KB_BAD" -ge 5 ]; then
-                        kb_drop "dumpsys unreadable 5 times in a row"
-                        kb_set_state hidden
-                        return 0
-                    fi
-                else
-                    KB_BAD=0
-                fi
-                ;;
-        esac
-    fi
+            fi
+            ;;
+    esac
     if [ "$KB_GRACE_LEFT" -gt 0 ]; then
         KB_GRACE_LEFT=$((KB_GRACE_LEFT - 1))
         [ "$KB_GRACE_LEFT" -eq 0 ] && kb_release_close
@@ -1129,6 +1181,10 @@ kb_start_log &
 sleep 3
 cw_due boot
 
+# The keyboard watcher (a logcat reader) never outlives this script. One left by an earlier run is stopped now.
+kb_reader_stop
+trap kb_reader_stop EXIT
+trap 'kb_reader_stop; exit 0' TERM INT HUP
 alive_run=0   # checks in a row that the app was running
 dead=0        # checks that found it not running (trial only)
 ticks=0       # checks since the trial began
