@@ -562,6 +562,7 @@ KB_N=0            # calls so far
 KB_HELD=0         # 1: a keyboard is showing and the button is held with Fire TV
 KB_GRACE=2        # seconds the hold lasts after the keyboard seems to close (Fire TV's voice overlay can hide it briefly)
 KB_GRACE_LEFT=0   # seconds of that grace still to go; 0 when not in grace
+KB_PROC=/proc                              # where kb_tick looks for the keyboard's process
 KB_RAW=/data/adb/stremio_voice_kb_raw       # shown or hidden, written by the reader (root's own folder: never a link the app could plant)
 KB_LCPID=/data/adb/stremio_voice_kb_lc.pid  # the reader's logcat, so it can be stopped
 KB_READER=""      # pid of the reader (the loop reading logcat); empty when none
@@ -717,11 +718,11 @@ kb_release_close() {
     kb_snapshot
 }
 
-# Is this process a logcat? (Only checked where /proc can tell, so a stale pid number that something else
+# Is this process our reader's logcat? (Only checked where /proc can tell, so a stale pid number that something else
 # has since taken is never killed.)
 kb_is_logcat() {
     [ -r "/proc/$1/cmdline" ] || return 0
-    grep -q logcat "/proc/$1/cmdline" 2>/dev/null
+    grep -q 'IME-FireTVIME' "/proc/$1/cmdline" 2>/dev/null   # our reader's own logcat, never any other
 }
 
 # What the reader does with each line the Amazon keyboard logs. The window lines make the state; the
@@ -729,7 +730,11 @@ kb_is_logcat() {
 kb_reader_loop() {
     while IFS= read -r _kr_l; do
         case "$_kr_l" in
-            *"Input method window is visible to user"*) echo shown > "$KB_RAW" ;;
+            *"Input method window is visible to user"*)
+                # The keyboard's pid comes too ("I/IME-FireTVIME( 1792): ..."), so a hold can end if that
+                # process dies without ever saying "hidden".
+                _kr_p=${_kr_l#*IME-FireTVIME(}; _kr_p=${_kr_p%%)*}; _kr_p=${_kr_p##* }
+                case "$_kr_p" in ""|*[!0-9]*) echo shown > "$KB_RAW" ;; *) echo "shown $_kr_p" > "$KB_RAW" ;; esac ;;
             *"Input method window is hidden from user"*) echo hidden > "$KB_RAW" ;;
             *"Voice input is"*|*"onStartInputView"*) kb_log "keyboard says: ${_kr_l#*: }" ;;
         esac
@@ -769,8 +774,8 @@ kb_tick() {
     KB_N=$((KB_N + 1))
     # The reader has died (kill -0 is the shell's own): let go of the button, try again in 10 seconds.
     if [ -n "$KB_READER" ] && ! kill -0 "$KB_READER" 2>/dev/null; then
-        KB_READER=""; KB_NEXT=$((KB_N + 10))
-        rm -f "$KB_RAW" "$KB_LCPID"   # what it last wrote is no longer news
+        kb_reader_stop   # its logcat too, if that is still going; what it last wrote is no longer news
+        KB_NEXT=$((KB_N + 10))
         say "keyboard watcher stopped"
         kb_log "keyboard watcher stopped"
         kb_drop "keyboard watcher stopped"
@@ -785,8 +790,14 @@ kb_tick() {
     fi
     cw_read_screen
     if [ "$CW_SCREEN" = off ]; then kb_drop "screen off"; return 0; fi
-    _kb_raw=""
-    [ -f "$KB_RAW" ] && read -r _kb_raw < "$KB_RAW"
+    _kb_raw=""; _kb_pid=""
+    [ -f "$KB_RAW" ] && read -r _kb_raw _kb_pid < "$KB_RAW"
+    # The keyboard said "shown" but its process has since gone (killed, crashed): that is a close.
+    if [ "$_kb_raw" = shown ] && [ -n "$_kb_pid" ] && [ -d "$KB_PROC/self" ] && [ ! -d "$KB_PROC/$_kb_pid" ]; then
+        _kb_raw=hidden
+        echo hidden > "$KB_RAW"
+        kb_log "keyboard process $_kb_pid has gone without saying hidden: taken as a close"
+    fi
     case "$_kb_raw" in
         shown)
             if [ "$KB_GRACE_LEFT" -gt 0 ]; then

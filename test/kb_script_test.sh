@@ -186,7 +186,7 @@ printf '%s\n' \
   "12-13 11:34:00.598 I/IME-FireTVIME( 1792): Voice input is disabled since user's locale = en_GB is not supported" \
   "12-13 11:34:00.616 I/IME-FireTVIME( 1792): Input method window is visible to user" \
   "12-13 11:34:00.746 I/IME-FireTVIME( 1792): Input method window is visible to user" | kb_reader_loop
-check "reader: visible (twice) -> shown" shown "$(cat "$KB_RAW")"
+check "reader: visible (twice) -> shown, with the keyboard's pid" "shown 1792" "$(cat "$KB_RAW")"
 check "reader: the voice-input line is in kb.log with its reason" 1 "$(grep -c "keyboard says: Voice input is disabled since user's locale = en_GB is not supported" "$KBLOG")"
 check "reader: onStartInputView is in kb.log" 1 "$(grep -c 'keyboard says: onStartInputView, restarting=false' "$KBLOG")"
 printf '%s\n' "12-13 11:34:06.744 I/IME-FireTVIME( 1792): Input method window is hidden from user" | kb_reader_loop
@@ -204,7 +204,7 @@ kb_tick
 check "setting on: the reader is started" "yes" "$([ -n "$KB_READER" ] && kill -0 "$KB_READER" 2>/dev/null && echo yes)"
 check "reader start is logged" 1 "$(grep -c 'keyboard watcher started' "$KBLOG")"
 _rd=$KB_READER; sleep 2
-check "the reader's lines arrive: the keyboard shows, kb.log has the reason" "shown 1" "$(cat "$KB_RAW") $(grep -c 'Voice input is disabled' "$KBLOG")"
+check "the reader's lines arrive: the keyboard shows, kb.log has the reason" "shown 1" "$(read -r _w _p < "$KB_RAW"; echo "$_w") $(grep -c 'Voice input is disabled' "$KBLOG")"
 kb_tick
 check "next tick: held, from the real reader" "1 debug.alm.enable=false" "$KB_HELD $(lastprop)"
 _lc=$(cat "$KB_LCPID")
@@ -257,6 +257,26 @@ kill "$KB_READER"; wait "$KB_READER" 2>/dev/null
 kb_tick
 check "reader died while held: released, button back, logged" "0 debug.alm.enable=true 2" "$KB_HELD $(lastprop) $(grep -c 'watcher stopped' "$KBLOG")"
 check "reader died: kb_state hidden" hidden "$(cat "$UPD/kb_state")"
+
+# ---- the keyboard's process dies while shown, without ever saying hidden (a stand-in /proc)
+reset
+KB_PROC="$TMP/proc"; mkdir -p "$KB_PROC/self" "$KB_PROC/1792"
+RAWSET "shown 1792"; kb_tick
+check "shown with a live keyboard pid: held" "1 debug.alm.enable=false" "$KB_HELD $(lastprop)"
+kb_tick
+check "still alive: still held, no grace" "1 0" "$KB_HELD $KB_GRACE_LEFT"
+rmdir "$KB_PROC/1792"
+kb_tick
+check "keyboard process gone: taken as a close (grace), logged, file says hidden" "1 2 1 hidden" "$KB_HELD $KB_GRACE_LEFT $(grep -c 'keyboard process 1792 has gone' "$KBLOG") $(cat "$KB_RAW")"
+kb_tick; kb_tick
+check "then released after the grace" "0 debug.alm.enable=true" "$KB_HELD $(lastprop)"
+reset
+RAWSET shown; kb_tick
+check "shown with no pid (older line shape): held as before" 1 "$KB_HELD"
+rm -rf "$KB_PROC"; KB_PROC=/proc
+
+# ---- the leftover check only matches our own reader's logcat (by its tag), never any other logcat
+check "kb_is_logcat matches the reader's tag, not just 'logcat'" "1 0" "$(extract kb_is_logcat | grep -c "grep -q 'IME-FireTVIME'") $(extract kb_is_logcat | grep -c 'grep -q logcat')"
 
 reset
 BETA=1; RAWSET shown; kb_tick; RAWSET hidden; kb_tick; kb_tick; kb_tick
