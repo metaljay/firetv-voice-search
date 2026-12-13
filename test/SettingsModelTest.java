@@ -169,6 +169,29 @@ public class SettingsModelTest {
         check("button: installed, needs a restart", true, SettingsModel.updateButtonShows(false, false, true));
         check("button: a restart is waiting even if the version was skipped", true, SettingsModel.updateButtonShows(true, true, true));
 
+        // Voice typing in keyboards: nothing saved starts On in a beta and Off in a release; a saved 1 or 0 always wins
+        check("kb_voice: nothing saved, beta -> On", true, SettingsModel.kbVoiceOn(null, true));
+        check("kb_voice: nothing saved, release -> Off", false, SettingsModel.kbVoiceOn(null, false));
+        check("kb_voice: junk saved follows the default (beta)", true, SettingsModel.kbVoiceOn("x", true));
+        check("kb_voice: junk saved follows the default (release)", false, SettingsModel.kbVoiceOn("", false));
+        check("kb_voice: saved 1 -> On in a release", true, SettingsModel.kbVoiceOn("1", false));
+        check("kb_voice: saved 0 -> Off in a beta", false, SettingsModel.kbVoiceOn("0", true));
+        check("kb_voice: the switch from On saves 0", "0", SettingsModel.kbVoiceValue(false));
+        check("kb_voice: the switch from Off saves 1", "1", SettingsModel.kbVoiceValue(true));
+        check("kb_voice: a press twice in a beta (default On) -> Off then On", "false,true",
+                SettingsModel.kbVoiceOn(SettingsModel.kbVoiceValue(!SettingsModel.kbVoiceOn(null, true)), true) + ","
+                + SettingsModel.kbVoiceOn(SettingsModel.kbVoiceValue(!SettingsModel.kbVoiceOn("0", true)), true));
+        check("kb_voice: the key name", "kb_voice", SettingsModel.KB_VOICE_KEY);
+        check("kb_voice: the beta constant is on in this build", true, com.metaljay.stremiovoice.Beta.ON);
+        // 2.8.1 settings: the new key is ignored by the older clean-up, which only looks at cw_app_ switches
+        Map<String, Object> mixed = new HashMap<>();
+        mixed.put("kb_voice", "0");
+        mixed.put("cw_master", "1");
+        mixed.put("active_target", "stremio");
+        check("2.8.1 logic: kb_voice is not a stale switch", "[]", SettingsModel.staleAppOffKeys(mixed).toString());
+        mixed.put("cw_app_nuvio", "0");
+        check("2.8.1 logic: cw_app_ switches still found beside kb_voice", "[cw_app_nuvio]", SettingsModel.staleAppOffKeys(mixed).toString());
+
         System.out.println(failures == 0 ? "All settings-screen cases pass." : failures + " settings-screen case(s) FAILED.");
         System.exit(failures == 0 ? 0 : 1);
     }

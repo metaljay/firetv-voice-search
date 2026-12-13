@@ -129,4 +129,22 @@ public final class SettingsModel {
     public static boolean updateButtonShows(boolean offerWaiting, boolean offerSkipped, boolean needsRestart) {
         return needsRestart || (offerWaiting && !offerSkipped);
     }
+
+    /** The saved "Voice typing in keyboards" switch. */
+    public static final String KB_VOICE_KEY = "kb_voice";
+
+    /**
+     * Whether "Voice typing in keyboards" is On: a saved "1" is On and a saved "0" is Off; when nothing
+     * (or anything else) is saved it starts On in a beta build and Off in a release.
+     */
+    public static boolean kbVoiceOn(String savedValue, boolean beta) {
+        if ("1".equals(savedValue)) return true;
+        if ("0".equals(savedValue)) return false;
+        return beta;
+    }
+
+    /** What a press of that switch saves. */
+    public static String kbVoiceValue(boolean on) {
+        return on ? "1" : "0";
+    }
 }
