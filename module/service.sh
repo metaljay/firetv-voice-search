@@ -292,16 +292,38 @@ redact_stream() {
         -e "s/${_rd_acct}/\\1\\2[removed]/g"
 }
 
+# Amazon's own identifiers and sign-in values, for the saved log only (kept apart from redact_stream,
+# which mirrors the app's Redactor exactly): account ids, tokens, and values after Bearer, Authorization,
+# directedId, customerId and Cookie (the word after Bearer goes first, so "Authorization: Bearer x" loses x too).
+redact_extra() {
+    sed -E \
+        -e 's/amzn1\.[A-Za-z0-9._-]+/[amazon-id]/g' \
+        -e 's/Atz[a-z][|][^ ,;"]+/[token]/g' \
+        -e 's/([Bb]earer[ ]+)[^ ,;"]+/\1[removed]/g' \
+        -e 's/([Bb]earer|[Aa]uthorization|directedId|customerId|[Cc]ookie)([=:" ]+)[^ ,;"]+/\1\2[removed]/g'
+}
+
 SAVELOG_OUT=/sdcard/Download/voice-search-log.txt
 SAVELOG_MAX=2097152   # about 2 MB; the newest lines are kept
 
 # savelog: writes the logs, with the Redactor's removals, where the user can fetch them.
 do_savelog() {
     mkdir -p "${SAVELOG_OUT%/*}" 2>/dev/null || { fail "couldn't make the Download folder"; return 1; }
+    rm -f "$SAVELOG_OUT"   # always a fresh file, never written through a link left there
     set -- -e 's/^$//'
     for _sl_s in "$(getprop ro.serialno)" "$(getprop ro.boot.serialno)"; do
         case "$_sl_s" in ""|*[!A-Za-z0-9]*) continue ;; esac
-        [ "${#_sl_s}" -ge 4 ] && set -- "$@" -e "s/$_sl_s/[serial]/g"
+        [ "${#_sl_s}" -ge 4 ] || continue
+        # case ignored (the sed on the Mac has no I flag): each letter becomes [Aa]
+        _sl_p=""; _sl_r=$_sl_s
+        while [ -n "$_sl_r" ]; do
+            _sl_c=${_sl_r%"${_sl_r#?}"}; _sl_r=${_sl_r#?}
+            case "$_sl_c" in
+                [A-Za-z]) _sl_u=$(echo "$_sl_c" | tr 'a-z' 'A-Z'); _sl_l=$(echo "$_sl_c" | tr 'A-Z' 'a-z'); _sl_p="$_sl_p[$_sl_u$_sl_l]" ;;
+                *) _sl_p="$_sl_p$_sl_c" ;;
+            esac
+        done
+        set -- "$@" -e "s/$_sl_p/[serial]/g"
     done
     _sl_body="$UPD/savelog.tmp"
     {
@@ -310,7 +332,10 @@ do_savelog() {
             echo "=== ${_sl_f##*/} ==="
             cat "$_sl_f"
         done
-    } | sed "$@" | redact_stream | tail -c "$SAVELOG_MAX" > "$_sl_body"
+        # The app's own lines (every press, with whether a keyboard was showing): the tag VoiceService logs under.
+        echo "=== VoiceSearch log ==="
+        logcat -d -v time -s VoiceSearch:I 2>/dev/null | tail -n 200
+    } | sed "$@" | redact_extra | redact_stream | tail -c "$SAVELOG_MAX" > "$_sl_body"
     if ! {
         echo "Voice Search log, version $RUN_VER (code $RUN_CODE), saved $(date '+%Y-%m-%d %H:%M:%S')"
         echo "Voice typing in keyboards: setting '${PV_KB:-not saved}', beta=$BETA"
@@ -532,6 +557,9 @@ check_alexa() {
 KB_EVERY=1        # look every this-many seconds (2 would halve the cost)
 KB_N=0            # calls so far
 KB_HELD=0         # 1: a keyboard is showing and the button is held with Fire TV
+KB_GRACE=2        # seconds the hold lasts after the keyboard seems to close (Fire TV's voice overlay can hide it briefly)
+KB_GRACE_LEFT=0   # seconds of that grace still to go; 0 when not in grace
+KB_BAD=0          # polls in a row, while held, with no readable mInputShown
 KB_STATE=""       # what was last written to the app's "kb_state" file: shown or hidden
 KB_SHOWN=""; KB_IME=""; KB_UID=""; KB_PKG=""   # the last parse (kb_parse)
 KBLOG="$UPD/kb.log"        # beta only; the app's folder, owned like module.log
@@ -581,7 +609,7 @@ kb_snapshot() {
     [ -f "$KBLOG" ] || return 0
     {
         echo "--- logcat snapshot (filtered) ---"
-        logcat -d -v time -t 400 2>/dev/null | grep -iE 'alexa|alm|voice|speech|vui|inputmethod|FireTVIME|keyboard|search' | tail -n 150
+        logcat -d -v time -t 400 2>/dev/null | grep -iE 'alexa|[^a-z]alm[^a-z]|voice|speech|vui|inputmethod|FireTVIME|keyboard|search' | tail -n 150
         echo "--- end of snapshot ---"
     } >> "$KBLOG"
     kb_rotate
@@ -655,6 +683,7 @@ kb_set_state() {
 
 # The switch went off, or the screen went off: let go of the button if a keyboard held it.
 kb_drop() {
+    KB_GRACE_LEFT=0; KB_BAD=0
     if [ "$KB_HELD" = 1 ]; then
         KB_HELD=0
         kb_give_back
@@ -664,35 +693,81 @@ kb_drop() {
     return 0
 }
 
-# Called once a second.
+# With the setting off there is no kb_state file at all (the app reads a missing file as "unknown").
+kb_forget_state() {
+    [ -n "$KB_STATE" ] || return 0
+    KB_STATE=""
+    rm -f "$UPD/kb_state"
+}
+
+# The hold ends: the keyboard has been closed for the whole grace.
+kb_release_close() {
+    KB_HELD=0; KB_GRACE_LEFT=0
+    kb_give_back
+    kb_set_state hidden
+    kb_log "keyboard closed for ${KB_GRACE} s, hold over; button: $(kb_who)"
+    kb_snapshot
+}
+
+# Called once a second. A close is only believed after KB_GRACE seconds, counted in these calls (not
+# the clock): Fire TV's own voice overlay can hide the keyboard for a moment while it is dictating.
 kb_tick() {
-    if ! kb_enabled; then kb_drop "setting off"; return 0; fi
+    if ! kb_enabled; then kb_drop "setting off"; kb_forget_state; return 0; fi
     cw_read_screen
     if [ "$CW_SCREEN" = off ]; then kb_drop "screen off"; return 0; fi
     KB_N=$((KB_N + 1))
-    [ $((KB_N % KB_EVERY)) -eq 0 ] || return 0
-    _kb_out=$(dumpsys input_method 2>/dev/null)
-    kb_parse "$_kb_out"
-    case "$KB_SHOWN" in
-        true)
-            [ "$KB_HELD" = 1 ] && return 0
-            KB_HELD=1
-            setprop debug.alm.enable false
-            kb_set_state shown
-            if [ "$BETA" = 1 ]; then
-                kb_pkg_of "$KB_UID"
-                kb_log "keyboard open: ime=${KB_IME:-?} app=${KB_PKG:-?} (uid ${KB_UID:-?}); button: $(kb_who)"
-            fi
-            ;;
-        false)
-            kb_set_state hidden
-            [ "$KB_HELD" = 1 ] || return 0
-            KB_HELD=0
-            kb_give_back
-            kb_log "keyboard closed: ime=${KB_IME:-?}; button: $(kb_who)"
-            kb_snapshot
-            ;;
-    esac
+    if [ $((KB_N % KB_EVERY)) -eq 0 ]; then
+        _kb_out=$(dumpsys input_method 2>/dev/null)
+        kb_parse "$_kb_out"
+        case "$KB_SHOWN" in
+            true)
+                KB_BAD=0
+                if [ "$KB_HELD" = 1 ]; then
+                    if [ "$KB_GRACE_LEFT" -gt 0 ]; then
+                        KB_GRACE_LEFT=0
+                        kb_log "keyboard back within the grace: the hold carries on"
+                    fi
+                    return 0
+                fi
+                KB_HELD=1
+                setprop debug.alm.enable false
+                kb_set_state shown
+                if [ "$BETA" = 1 ]; then
+                    kb_pkg_of "$KB_UID"
+                    kb_log "keyboard open: ime=${KB_IME:-?} app=${KB_PKG:-?} (uid ${KB_UID:-?}); button: $(kb_who)"
+                fi
+                return 0
+                ;;
+            false)
+                KB_BAD=0
+                if [ "$KB_HELD" != 1 ]; then kb_set_state hidden; return 0; fi
+                if [ "$KB_GRACE_LEFT" -eq 0 ]; then
+                    KB_GRACE_LEFT=$KB_GRACE
+                    kb_log "keyboard closed (grace ${KB_GRACE} s): ime=${KB_IME:-?}; button: $(kb_who)"
+                    return 0
+                fi
+                ;;
+            *)
+                # Nothing readable. Held for 5 polls in a row like that: let go, so a button
+                # can never stay with Fire TV because dumpsys stopped answering.
+                if [ "$KB_HELD" = 1 ]; then
+                    KB_BAD=$((KB_BAD + 1))
+                    if [ "$KB_BAD" -ge 5 ]; then
+                        kb_drop "dumpsys unreadable 5 times in a row"
+                        kb_set_state hidden
+                        return 0
+                    fi
+                else
+                    KB_BAD=0
+                fi
+                ;;
+        esac
+    fi
+    if [ "$KB_GRACE_LEFT" -gt 0 ]; then
+        KB_GRACE_LEFT=$((KB_GRACE_LEFT - 1))
+        [ "$KB_GRACE_LEFT" -eq 0 ] && kb_release_close
+    fi
+    return 0
 }
 
 # ---------- the tile app ----------

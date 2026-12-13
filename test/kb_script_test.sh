@@ -35,22 +35,29 @@ dumpsys() { echo "$1" >> "$DUMPS"; cat "$DUMP"; }
 dumps() { wc -l < "$DUMPS" | tr -d ' '; }
 CMDS="$TMP/cmds"; : > "$CMDS"
 cmd() { echo x >> "$CMDS"; printf 'package:com.other.app uid:10254\npackage:com.stremio.one uid:10255\npackage:com.x uid:102550\n'; }
-logcat() { echo "01-01 00:00:00 I/Alexa: heard something"; echo "01-01 00:00:00 I/Other: nothing"; echo "01-01 00:00:00 I/InputMethod: shown"; }
+logcat() {
+    case "$*" in
+        *"-s VoiceSearch:I"*) echo "01-01 00:00:01 I/VoiceSearch( 1): press: keyboard shown"; echo "01-01 00:00:02 I/VoiceSearch( 1): heard: \"x\" Bearer $BEARER_VAL" ;;
+        *) echo "01-01 00:00:00 I/Alexa: heard something"; echo "01-01 00:00:00 I/Other: nothing"; echo "01-01 00:00:00 I/InputMethod: shown"
+           echo "01-01 00:00:00 D/ALM( 9): button routed"; echo "01-01 00:00:00 D/almost( 9): not the button" ;;
+    esac
+}
+BEARER_VAL="BearerSecret"
 getprop() { case "$1" in ro.serialno) echo "SERIAL1234" ;; *) echo "stub-$1" ;; esac; }
 ime() { echo "com.amazon.tv.ime/.FireTVIME"; }
 settings() { echo "com.amazon.tv.ime/.FireTVIME"; }
 
 ALEXA_LEFT=0; KB_HELD=0; PV_KB=""; BETA=1; ALEXA_WINDOW=15; RUN_VER=2.8.90; RUN_CODE=15
 eval "$(extract cw_read_screen)"
-for f in kb_enabled kb_rotate kb_log kb_start_log kb_snapshot kb_parse kb_pkg_of kb_who kb_give_back kb_set_state kb_drop kb_tick check_alexa redact_stream do_savelog; do
+for f in kb_enabled kb_forget_state kb_release_close redact_extra kb_rotate kb_log kb_start_log kb_snapshot kb_parse kb_pkg_of kb_who kb_give_back kb_set_state kb_drop kb_tick check_alexa redact_stream do_savelog; do
     [ -n "$(extract $f)" ] || { echo "FAIL could not find $f in service.sh"; exit 1; }
     eval "$(extract $f)"
 done
 # the variables the section starts with
-KB_EVERY=1; KB_N=0; KB_STATE=""; KB_LOG_MAX=524288; KB_DEAD_SAID=0
+KB_EVERY=1; KB_N=0; KB_STATE=""; KB_LOG_MAX=524288; KB_DEAD_SAID=0; KB_GRACE=2; KB_GRACE_LEFT=0; KB_BAD=0
 echo on > "$UPD/screen"
 
-reset() { : > "$PROPS"; : > "$DUMPS"; : > "$CMDS"; ALIVE=1; ALEXA_LEFT=0; KB_HELD=0; KB_STATE=""; KB_N=0; KB_EVERY=1; PV_KB=1; BETA=1; DUMP="$FX/dumpsys_hidden.txt"; echo on > "$UPD/screen"; rm -f "$UPD/kb_state" "$UPD"/kb.log*; }
+reset() { : > "$PROPS"; : > "$DUMPS"; : > "$CMDS"; ALIVE=1; ALEXA_LEFT=0; KB_HELD=0; KB_STATE=""; KB_N=0; KB_GRACE_LEFT=0; KB_BAD=0; KB_EVERY=1; PV_KB=1; BETA=1; DUMP="$FX/dumpsys_hidden.txt"; echo on > "$UPD/screen"; rm -f "$UPD/kb_state" "$UPD"/kb.log*; }
 
 # ---- the parse, with the real lines from the stick
 reset
@@ -82,11 +89,11 @@ kb_tick; kb_tick
 check "still shown: no more setprop and no more package lookups" "1 1" "$(props) $(wc -l < "$CMDS" | tr -d ' ')"
 # ---- hidden again -> back to us
 DUMP="$FX/dumpsys_hidden.txt"
-kb_tick
+kb_tick; kb_tick; kb_tick
 check "hidden: debug.alm.enable true" "debug.alm.enable=true" "$(lastprop)"
 check "hidden: not held" 0 "$KB_HELD"
 check "hidden: kb_state file" hidden "$(cat "$UPD/kb_state")"
-check "hidden: kb.log has the close line" 1 "$(grep -c 'keyboard closed' "$KBLOG")"
+check "hidden: kb.log has the grace line and the release line" "1 1" "$(grep -c 'keyboard closed (grace' "$KBLOG") $(grep -c 'hold over' "$KBLOG")"
 check "hidden: kb.log has the filtered snapshot (alexa and inputmethod lines, not the others)" "1 1 0" "$(grep -c 'I/Alexa' "$KBLOG") $(grep -c 'I/InputMethod' "$KBLOG") $(grep -c 'I/Other' "$KBLOG")"
 kb_tick
 check "hidden twice: nothing more is set" 2 "$(props)"
@@ -101,11 +108,11 @@ DUMP="$FX/dumpsys_shown.txt"; kb_tick
 check "Alexa lent + keyboard: held" 1 "$KB_HELD"
 check_alexa; check_alexa; check_alexa
 check "Alexa window ends while the keyboard is open: no setprop true" "0 false" "$ALEXA_LEFT $(grep -c 'alm.enable=true' "$PROPS" | sed 's/^0$/false/;s/^[1-9].*/true/')"
-DUMP="$FX/dumpsys_hidden.txt"; kb_tick
+DUMP="$FX/dumpsys_hidden.txt"; kb_tick; kb_tick; kb_tick
 check "Alexa over, keyboard closes: button returns" "debug.alm.enable=true" "$(lastprop)"
 # keyboard closes while Alexa is still lent
 reset
-ALEXA_LEFT=5; DUMP="$FX/dumpsys_shown.txt"; kb_tick; DUMP="$FX/dumpsys_hidden.txt"; kb_tick
+ALEXA_LEFT=5; DUMP="$FX/dumpsys_shown.txt"; kb_tick; DUMP="$FX/dumpsys_hidden.txt"; kb_tick; kb_tick; kb_tick
 check "keyboard closes while Alexa still has the button: not returned early" "debug.alm.enable=false 0" "$(lastprop) $(grep -c 'alm.enable=true' "$PROPS")"
 check_alexa; ALEXA_LEFT=1; check_alexa
 check "then the Alexa window's own give-back works" "debug.alm.enable=true" "$(lastprop)"
@@ -114,7 +121,7 @@ check "then the Alexa window's own give-back works" "debug.alm.enable=true" "$(l
 reset
 DUMP="$FX/dumpsys_shown.txt"; kb_tick
 ALIVE=0
-DUMP="$FX/dumpsys_hidden.txt"; kb_tick
+DUMP="$FX/dumpsys_hidden.txt"; kb_tick; kb_tick; kb_tick
 check "app dead when the keyboard closes: button not given to a dead app" "0 0" "$KB_HELD $(grep -c 'alm.enable=true' "$PROPS")"
 check "app dead: kb_state still follows" hidden "$(cat "$UPD/kb_state")"
 check "kb_who with the app dead" "Fire OS (app not running)" "$(kb_who)"
@@ -129,7 +136,7 @@ PV_KB=1; kb_tick
 check "switch on: held" 1 "$KB_HELD"
 PV_KB=0; kb_tick
 check "switch turned off while held: the button is released" "0 debug.alm.enable=true" "$KB_HELD $(lastprop)"
-check "switch turned off: kb_state hidden" hidden "$(cat "$UPD/kb_state")"
+check "switch turned off: the kb_state file is removed" "no" "$([ -e "$UPD/kb_state" ] && echo yes || echo no)"
 reset
 echo off > "$UPD/screen"; DUMP="$FX/dumpsys_shown.txt"; kb_tick
 check "screen off: no dumpsys call" 0 "$(dumps)"
@@ -142,7 +149,7 @@ reset
 KB_EVERY=2; kb_tick; kb_tick; kb_tick; kb_tick
 check "KB_EVERY=2: one dumpsys call every second tick" 2 "$(dumps)"
 reset
-BETA=0; DUMP="$FX/dumpsys_shown.txt"; kb_tick; DUMP="$FX/dumpsys_hidden.txt"; kb_tick
+BETA=0; DUMP="$FX/dumpsys_shown.txt"; kb_tick; DUMP="$FX/dumpsys_hidden.txt"; kb_tick; kb_tick; kb_tick
 check "release build: works, writes no kb.log" "debug.alm.enable=true no" "$(lastprop) $([ -e "$KBLOG" ] && echo yes || echo no)"
 
 # ---- kb.log: start lines and rotation
@@ -154,6 +161,43 @@ KB_LOG_MAX=2000
 i=0; while [ $i -lt 100 ]; do kb_log "line $i padding padding padding padding padding"; i=$((i + 1)); done
 check "kb.log rotates to kb.log.1 and stays small" "yes yes" "$([ -f "$KBLOG.1" ] && echo yes) $([ "$(wc -c < "$KBLOG" | tr -d ' ')" -le 2200 ] && echo yes)"
 KB_LOG_MAX=524288
+
+# ---- grace on close, and an unreadable dumpsys
+reset
+DUMP="$FX/dumpsys_shown.txt"; kb_tick
+DUMP="$FX/dumpsys_hidden.txt"; kb_tick
+check "closed: held through the grace (no button back at once)" "1 1 shown" "$KB_HELD $(props) $(cat "$UPD/kb_state")"
+check "closed: kb.log says grace" 1 "$(grep -c 'keyboard closed (grace' "$KBLOG")"
+kb_tick
+check "closed 1 s: still held" "1 1" "$KB_HELD $(props)"
+kb_tick
+check "closed 2 s: released, button back to Voice Search" "0 debug.alm.enable=true" "$KB_HELD $(lastprop)"
+check "grace over: kb.log says who has the button" 1 "$(grep -c 'hold over; button: Voice Search' "$KBLOG")"
+check "grace over: kb_state hidden" hidden "$(cat "$UPD/kb_state")"
+reset
+DUMP="$FX/dumpsys_shown.txt"; kb_tick
+DUMP="$FX/dumpsys_hidden.txt"; kb_tick
+DUMP="$FX/dumpsys_shown.txt"; kb_tick; kb_tick; kb_tick; kb_tick
+check "keyboard back within the grace: still held, nothing set again" "1 1 shown" "$KB_HELD $(props) $(cat "$UPD/kb_state")"
+check "back within the grace: no snapshot, no release line" 0 "$(grep -c 'hold over' "$KBLOG")"
+DUMP="$FX/dumpsys_hidden.txt"; kb_tick; kb_tick; kb_tick
+check "then a real close still releases" "0 debug.alm.enable=true" "$KB_HELD $(lastprop)"
+reset
+DUMP="$FX/dumpsys_shown.txt"; kb_tick
+DUMP="$TMP/unreadable.txt"; echo "nothing useful" > "$DUMP"
+kb_tick; kb_tick; kb_tick; kb_tick
+check "dumpsys unreadable 4 times: still held" "1 1" "$KB_HELD $(props)"
+kb_tick
+check "dumpsys unreadable 5 times: released and logged" "0 debug.alm.enable=true 1" "$KB_HELD $(lastprop) $(grep -c 'unreadable 5 times' "$KBLOG")"
+reset
+DUMP="$FX/dumpsys_shown.txt"; kb_tick
+DUMP="$TMP/unreadable.txt"; kb_tick; kb_tick; kb_tick
+DUMP="$FX/dumpsys_shown.txt"; kb_tick
+DUMP="$TMP/unreadable.txt"; kb_tick; kb_tick; kb_tick; kb_tick
+check "a readable answer resets the unreadable count" 1 "$KB_HELD"
+reset
+BETA=1; DUMP="$FX/dumpsys_shown.txt"; kb_tick; DUMP="$FX/dumpsys_hidden.txt"; kb_tick; kb_tick; kb_tick
+check "snapshot filter: alm as a word and ALM stay, 'almost' goes" "1 0" "$(grep -c 'D/ALM' "$KBLOG") $(grep -c 'D/almost' "$KBLOG")"
 
 # ---- savelog redaction: the sed filter against the app's Redactor
 # The fixture holds placeholders, not token-shaped strings, so the project's own token scan stays
@@ -176,6 +220,17 @@ check "redaction: IPv4 (also at line end)" "1 1" "$(grep -c 'ip \[ip\] and \[ip\
 check "redaction: MAC" "1 1" "$(grep -c 'mac \[mac\] and \[mac\] done' "$TMP/sed_out") $(grep -c 'two macs \[mac\] \[mac\]' "$TMP/sed_out")"
 check "redaction: times and versions stay" 1 "$(grep -c 'time 10:16:47 stays, version 2.8.90 stays' "$TMP/sed_out")"
 
+# ---- the saved log's extra Amazon filter (made-up values, put together here so no tracked file holds them)
+_am_id="amzn""1.account.AB12CD34EF56"
+_am_tok="At""za|IwEBIExampleTokenValue123"
+printf 'id %s and token %s end\n' "$_am_id" "$_am_tok" > "$TMP/amz_in.txt"
+printf 'Authorization: Bearer abc123SECRET more\ndirectedId=amznDirected99 customerId: A1B2C3 Cookie=session-x\nplain line stays 12:00\n' >> "$TMP/amz_in.txt"
+redact_extra < "$TMP/amz_in.txt" > "$TMP/amz_out.txt"
+check "extra: amazon id" "id [amazon-id] and token [token] end" "$(sed -n 1p "$TMP/amz_out.txt")"
+check "extra: Authorization and Bearer values" "Authorization: [removed] [removed] more" "$(sed -n 2p "$TMP/amz_out.txt")"
+check "extra: directedId, customerId, Cookie" "directedId=[removed] customerId: [removed] Cookie=[removed]" "$(sed -n 3p "$TMP/amz_out.txt")"
+check "extra: an ordinary line is untouched" "plain line stays 12:00" "$(sed -n 4p "$TMP/amz_out.txt")"
+
 # ---- savelog request, end to end with stubs
 reset
 SAVELOG_OUT="$TMP/Download/voice-search-log.txt"
@@ -183,11 +238,18 @@ SAVELOG_MAX=2097152
 printf '01-01 10:00:00 hello 192.168.0.9 from SERIAL1234 jane@example.com\n' > "$UPD/module.log"
 printf 'old kb line\n' > "$UPD/kb.log.1"
 printf 'new kb line aa:bb:cc:dd:ee:ff\n' > "$UPD/kb.log"
+printf 'amazon %s and serial serial1234 lower\n' "$_am_id" >> "$UPD/module.log"
+mkdir -p "$TMP/Download"; ln -s "$TMP/elsewhere" "$SAVELOG_OUT"   # an old link in the way must not be written through
 do_savelog; rc=$?
+check "savelog: a link in the way was replaced, not followed" "no" "$([ -e "$TMP/elsewhere" ] && echo yes || echo no)"
+check "savelog: a regular file now" "yes" "$([ -f "$SAVELOG_OUT" ] && [ ! -L "$SAVELOG_OUT" ] && echo yes)"
+check "savelog: serial removed whatever its case" "0 2" "$(grep -ic 'serial1234' "$SAVELOG_OUT") $(grep -c '\[serial\]' "$SAVELOG_OUT")"
+check "savelog: amazon id removed" "0 1" "$(grep -c 'amzn' "$SAVELOG_OUT") $(grep -c 'amazon \[amazon-id\]' "$SAVELOG_OUT")"
+check "savelog: the VoiceSearch log section, with the press lines, redacted" "1 1 1 0" "$(grep -c '^=== VoiceSearch log ===' "$SAVELOG_OUT") $(grep -c 'press: keyboard shown' "$SAVELOG_OUT") $(grep -c 'Bearer \[removed\]' "$SAVELOG_OUT") $(grep -c 'BearerSecret' "$SAVELOG_OUT")"
 check "savelog: ok" 0 "$rc"
 check "savelog: file exists with mode 644" "yes" "$([ -f "$SAVELOG_OUT" ] && echo yes)"
 check "savelog: header with the version" 1 "$(head -n 1 "$SAVELOG_OUT" | grep -c 'version 2.8.90 (code 15)')"
-check "savelog: all three logs, in order" "module.log kb.log.1 kb.log" "$(grep '^===' "$SAVELOG_OUT" | sed 's/=== \(.*\) ===/\1/' | tr '\n' ' ' | sed 's/ $//')"
+check "savelog: all three logs, in order" "module.log kb.log.1 kb.log VoiceSearch log" "$(grep '^===' "$SAVELOG_OUT" | sed 's/=== \(.*\) ===/\1/' | tr '\n' ' ' | sed 's/ $//')"
 check "savelog: redacted (ip, serial, email, mac)" "1 1 0 0 0" "$(grep -c 'hello \[ip\] from \[serial\] \[email\]' "$SAVELOG_OUT") $(grep -c 'new kb line \[mac\]' "$SAVELOG_OUT") $(grep -c '192.168' "$SAVELOG_OUT") $(grep -c 'SERIAL1234' "$SAVELOG_OUT") $(grep -c '@example' "$SAVELOG_OUT")"
 SAVELOG_MAX=300
 i=0; while [ $i -lt 100 ]; do echo "01-01 10:00:00 filler line number $i"; i=$((i + 1)); done >> "$UPD/kb.log"
