@@ -114,6 +114,19 @@ public final class ReportBuilder {
         return "```\n" + shown + "```\n\n";
     }
 
+    /**
+     * The last maxBytes of a log file's bytes as text, starting at the first whole line (so a cut
+     * through a line or a multi-byte character is dropped). The whole text when it fits.
+     */
+    public static String tailText(byte[] all, int maxBytes) {
+        if (all == null || all.length == 0) return "";
+        if (all.length <= maxBytes) return new String(all, java.nio.charset.StandardCharsets.UTF_8);
+        if (maxBytes <= 0) return "";
+        int start = all.length - maxBytes;
+        while (start < all.length && all[start - 1] != '\n') start++; // start >= 1 here
+        return new String(all, start, all.length - start, java.nio.charset.StandardCharsets.UTF_8);
+    }
+
     /** The last lines of text that fit in max characters (whole lines only). */
     public static String trimTail(String text, int max) {
         if (text == null) return "";

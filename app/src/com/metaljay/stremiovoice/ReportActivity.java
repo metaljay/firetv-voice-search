@@ -291,15 +291,17 @@ public class ReportActivity extends Activity {
         }
     }
 
-    /** The first maxBytes of a log file the add-on script writes into the shared folder; "" if it isn't there. */
+    /** The newest (last) maxBytes of a log file the add-on script writes into the shared folder; "" if it isn't there. */
     private static String readText(File f, int maxBytes) {
         if (!f.isFile()) return "";
-        try (InputStream in = new FileInputStream(f)) {
-            java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
-            byte[] buf = new byte[4096];
-            int n;
-            while ((n = in.read(buf)) > 0 && bytes.size() < maxBytes) bytes.write(buf, 0, n);
-            return new String(bytes.toByteArray(), StandardCharsets.UTF_8);
+        try (java.io.RandomAccessFile in = new java.io.RandomAccessFile(f, "r")) {
+            long len = in.length();
+            // one extra byte, so a tail that begins exactly at a line start is recognised
+            long from = Math.max(0, len - maxBytes - 1);
+            byte[] data = new byte[(int) (len - from)];
+            in.seek(from);
+            in.readFully(data);
+            return ReportBuilder.tailText(data, maxBytes);
         } catch (IOException e) {
             return "";
         }

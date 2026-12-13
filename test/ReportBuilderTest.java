@@ -79,6 +79,16 @@ public class ReportBuilderTest {
         check("big upload keeps some of every log", bigUp.contains("line number 2000") && bigUp.contains("line number 3000"), "");
         check("big upload says lines were cut", bigUp.contains("earlier lines cut"), "");
 
+        // tailText: the last bytes of a log file, from the first whole line
+        byte[] fileBytes = "aaa\nbbb\nccc\nddd\n".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        check("tailText: a small file comes whole", "aaa\nbbb\nccc\nddd\n".equals(ReportBuilder.tailText(fileBytes, 100)), "");
+        String tb = ReportBuilder.tailText(fileBytes, 10);
+        check("tailText: keeps the newest whole lines", "ccc\nddd\n".equals(tb), tb.replace('\n', '|'));
+        check("tailText: no newline in the tail gives nothing", "".equals(ReportBuilder.tailText("abcdefghij".getBytes(java.nio.charset.StandardCharsets.UTF_8), 4)), "");
+        byte[] emoji = "x\n\uD83D\uDE00\uD83D\uDE00\nlast\n".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        check("tailText: a cut in the middle of a character is dropped with its line", "last\n".equals(ReportBuilder.tailText(emoji, 7)), ReportBuilder.tailText(emoji, 7));
+        check("tailText: empty", "".equals(ReportBuilder.tailText(new byte[0], 10)), "");
+
         // trimTail
         String tt = ReportBuilder.trimTail("aaa\nbbb\nccc\nddd\n", 9);
         check("trimTail keeps whole lines from the end", tt.endsWith("ddd\n") && !tt.contains("aaa"), tt.replace('\n', '|'));
