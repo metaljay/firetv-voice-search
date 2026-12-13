@@ -581,7 +581,7 @@ kb_snapshot() {
     [ -f "$KBLOG" ] || return 0
     {
         echo "--- logcat snapshot (filtered) ---"
-        logcat -d -v time -t 400 2>/dev/null | grep -iE 'alexa|alm|voice|speech|vui|inputmethod|ime|keyboard|search' | tail -n 150
+        logcat -d -v time -t 400 2>/dev/null | grep -iE 'alexa|alm|voice|speech|vui|inputmethod|FireTVIME|keyboard|search' | tail -n 150
         echo "--- end of snapshot ---"
     } >> "$KBLOG"
     kb_rotate
