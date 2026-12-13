@@ -41,6 +41,9 @@ grep -o '(\.\./README\.md#[a-z-]*)' "$G" | sed 's/.*#//; s/)//' | sort -u | whil
     grep '^#' "$R" | sed 's/^#* *//' | tr 'A-Z' 'a-z' | sed 's/[^a-z0-9 _-]//g; s/ /-/g' | grep -qx "$a" || echo "FAIL guide links to ../README.md#$a but README has no such heading"
 done | grep '^FAIL' && fail=$((fail + 1))
 
+# the page the Help screen's QR code opens (served by GitHub Pages from docs/)
+[ -f "$ROOT/docs/log/index.html" ] && ok "docs/log/index.html exists (the page the Help screen's QR code opens)" || bad "docs/log/index.html is missing"
+
 lines=$(wc -l < "$R" | tr -d ' ')
 [ "$lines" -lt 160 ] && ok "README is $lines lines (under 160)" || bad "README is $lines lines (limit 160)"
 

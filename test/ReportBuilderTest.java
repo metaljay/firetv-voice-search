@@ -59,6 +59,26 @@ public class ReportBuilderTest {
         String small = ReportBuilder.body(f, "", lines(3), "", new String[0], 50000);
         check("small body is not cut", !small.contains("earlier lines cut"), "");
 
+
+        // Upload text (the Help screen's paste): no note section, kb logs when given, newest lines kept, capped
+        String up = ReportBuilder.uploadBody(f, lines(3) + "from 192.168.1.5\n", "module line G070VM1234567890\n",
+                "kb old aa:bb:cc:dd:ee:ff\n", "kb new\n", new String[] {"G070VM1234567890"}, 50000);
+        check("upload has the facts", up.contains("- **Model:** AFTKRT"), "");
+        check("upload has no note section", !up.contains("What went wrong") && !up.contains("(not given)"), "");
+        check("upload has the app log, redacted", up.contains("line number 3") && up.contains("from [ip]") && !up.contains("192.168"), "");
+        check("upload has the module log, serial removed", up.contains("module line [serial]") && !up.contains("G070VM1234567890"), "");
+        check("upload has both kb logs, oldest first, redacted", up.contains("kb old [mac]") && up.contains("kb new")
+                && up.indexOf("kb old") < up.indexOf("kb new"), "");
+        String noKb = ReportBuilder.uploadBody(f, "x\n", "y\n", "", "", new String[0], 50000);
+        check("no kb logs: no kb heading", !noKb.toLowerCase().contains("keyboard"), "");
+        check("kb logs under a heading", up.toLowerCase().contains("keyboard"), "");
+        String bigUp = ReportBuilder.uploadBody(f, lines(20000), lines(2000), lines(3000), lines(3000), new String[0], 30000);
+        check("big upload is capped", bigUp.length() <= 30000, String.valueOf(bigUp.length()));
+        check("big upload keeps the newest app line", bigUp.contains("line number 20000"), "");
+        check("big upload drops the oldest app line", !bigUp.contains("line number 1\n"), "");
+        check("big upload keeps some of every log", bigUp.contains("line number 2000") && bigUp.contains("line number 3000"), "");
+        check("big upload says lines were cut", bigUp.contains("earlier lines cut"), "");
+
         // trimTail
         String tt = ReportBuilder.trimTail("aaa\nbbb\nccc\nddd\n", 9);
         check("trimTail keeps whole lines from the end", tt.endsWith("ddd\n") && !tt.contains("aaa"), tt.replace('\n', '|'));

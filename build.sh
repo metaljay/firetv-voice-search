@@ -63,6 +63,7 @@ run_tests() {
         "$APP_SRC/com/metaljay/stremiovoice/TiviMatePrewarm.java" \
         "$APP_SRC/com/metaljay/stremiovoice/Redactor.java" \
         "$APP_SRC/com/metaljay/stremiovoice/ReportBuilder.java" \
+        "$APP_SRC/com/metaljay/stremiovoice/LogUpload.java" test/LogUploadTest.java \
         $APP_SRC/com/metaljay/stremiovoice/CardTarget.java $APP_SRC/com/metaljay/stremiovoice/CwStatus.java test/CwAppTest.java \
         $CW_PURE test/CwKit.java test/CwSmileTest.java test/CwPickerTest.java test/CwReaderTest.java \
         test/CwRowTest.java test/CwRunnerTest.java test/CwMiscTest.java test/CwArtTest.java test/CwAppsTest.java \
@@ -83,6 +84,7 @@ run_tests() {
     "$JAVA" -cp build/test-classes TiviMatePrewarmTest
     "$JAVA" -cp build/test-classes RedactorTest
     "$JAVA" -cp build/test-classes ReportBuilderTest
+    "$JAVA" -cp build/test-classes LogUploadTest
     "$JAVA" -cp build/test-classes DeviceSupportTest
     for t in CwSmileTest CwPickerTest CwReaderTest CwRowTest CwRunnerTest CwMiscTest CwArtTest CwAppTest CwAppsTest; do
         "$JAVA" -cp build/test-classes "$t"
@@ -97,6 +99,8 @@ run_tests() {
     sh test/store_art_test.sh
     echo "== README and guide links, pictures, root section (plain sh)"
     sh test/readme_test.sh
+    echo "== Share-your-log page checks (plain sh, and node if installed)"
+    sh test/log_page_test.sh
     echo "== Continue Watching script tests (plain sh)"
     sh test/cw_script_test.sh
     echo "== Voice typing in keyboards script tests (plain sh)"

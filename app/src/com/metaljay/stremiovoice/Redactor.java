@@ -6,7 +6,7 @@ import java.util.regex.Pattern;
 /**
  * Takes out of a problem report anything that could point at a person or at this particular
  * stick: network addresses, MAC addresses, e-mail addresses, serial numbers, account and user
- * names, access tokens. What was said to the remote is left alone (the owner's choice, and the
+ * names, access tokens, Amazon account ids and sign-in values. What was said to the remote is left alone (the owner's choice, and the
  * report says so). Pure Java, no Android classes, so it runs in the plain-Java unit tests.
  */
 public final class Redactor {
@@ -34,6 +34,14 @@ public final class Redactor {
     private static final Pattern ACCOUNT = Pattern.compile(
             "(\\b(?:account|username|user_id|userid|user)\\s*[=:]\\s*)[^\\s,;]+", Pattern.CASE_INSENSITIVE);
 
+    // Amazon's own ids and sign-in values; the same four the saved log's script (service.sh, redact_extra) removes.
+    private static final Pattern AMAZON_ID = Pattern.compile("amzn1\\.[A-Za-z0-9._-]+");
+    private static final Pattern AMAZON_TOKEN = Pattern.compile("Atz[a-z][|][^ ,;\"]+");
+    // The word after Bearer goes first, so "Authorization: Bearer x" loses x too.
+    private static final Pattern BEARER = Pattern.compile("([Bb]earer[ ]+)[^ ,;\"]+");
+    private static final Pattern SIGN_IN = Pattern.compile(
+            "([Bb]earer|[Aa]uthorization|directedId|customerId|[Cc]ookie)([=:\" ]+)[^ ,;\"]+");
+
     private Redactor() {}
 
     /** The text with every pattern above removed, and each of the given secret values (such as the serial number). */
@@ -46,6 +54,10 @@ public final class Redactor {
         s = IPV6.matcher(s).replaceAll("[ip]");
         s = IPV4.matcher(s).replaceAll("[ip]");
         s = ACCOUNT.matcher(s).replaceAll("$1[removed]");
+        s = AMAZON_ID.matcher(s).replaceAll("[amazon-id]");
+        s = AMAZON_TOKEN.matcher(s).replaceAll("[token]");
+        s = BEARER.matcher(s).replaceAll("$1[removed]");
+        s = SIGN_IN.matcher(s).replaceAll("$1$2[removed]");
         return s;
     }
 

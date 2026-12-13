@@ -49,6 +49,17 @@ public class RedactorTest {
         check("GitHub token", "key github_pat_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3" + " end", "key [token] end");
         check("classic token", "key ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3" + " end", "key [token] end");
 
+        // Amazon's own ids and sign-in values (the same four the saved log removes); made up here so no tracked file holds a token shape
+        check("amazon id", "id " + "amzn" + "1.account.AB12CD34EF56 end", "id [amazon-id] end");
+        check("amazon token", "t " + "At" + "za|IwEBIExampleTokenValue123 end", "t [token] end");
+        check("Bearer value", "Bearer abc123SECRET more", "Bearer [removed] more");
+        check("Authorization: Bearer loses the secret too", "Authorization: Bearer abc123SECRET more", "Authorization: [removed] [removed] more");
+        check("directedId, customerId and Cookie", "directedId=amznDirected99 customerId: A1B2C3 Cookie=session-x",
+                "directedId=[removed] customerId: [removed] Cookie=[removed]");
+        check("lower-case bearer", "bearer xyz", "bearer [removed]");
+        unchanged("the word authorization in prose without a value", "authorization");
+        unchanged("an ordinary line next to them", "plain line stays 12:00");
+
         // What is said stays, and so do versions and plain log lines.
         unchanged("spoken words", "heard: \"peppa pig on smarttube\"");
         unchanged("search words", "search words: \"bluey\"");

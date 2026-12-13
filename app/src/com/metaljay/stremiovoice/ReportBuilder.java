@@ -78,6 +78,37 @@ public final class ReportBuilder {
         return sb.toString();
     }
 
+    /**
+     * What the Help screen uploads: the facts, then the add-on script's log, the keyboard voice-typing
+     * logs (beta builds only; empty otherwise) and the app's own log, all fully redacted. There is no
+     * "what went wrong" part: people say that on GitHub. Longer than maxChars: the oldest lines go first.
+     */
+    public static String uploadBody(String facts, String appLog, String moduleLog, String kbOld, String kbNew,
+                                    String[] secrets, int maxChars) {
+        String head = "## Device and app\n" + Redactor.removeSecrets(facts, secrets) + "\n";
+        String appHeading = "## Voice Search app log (newest lines)\n";
+        String moduleHeading = "## Add-on script log (newest lines)\n";
+        String kbHeading = "## Keyboard voice-typing log (newest lines)\n";
+
+        String app = Redactor.redact(appLog, secrets);
+        String module = Redactor.redact(moduleLog, secrets);
+        String kb = Redactor.redact((kbOld == null ? "" : kbOld) + (kbNew == null ? "" : kbNew), secrets);
+        boolean haveKb = !kb.trim().isEmpty();
+        int remaining = maxChars - head.length() - appHeading.length() - moduleHeading.length()
+                - (haveKb ? kbHeading.length() : 0) - OVERHEAD;
+        if (remaining < 0) remaining = 0;
+        int share = haveKb ? 4 : 3;
+        String moduleCut = trimTail(module, remaining / share);
+        String kbCut = haveKb ? trimTail(kb, remaining / share) : "";
+        String appCut = trimTail(app, remaining - moduleCut.length() - kbCut.length());
+
+        StringBuilder sb = new StringBuilder(head);
+        sb.append(moduleHeading).append(block(moduleCut, moduleCut.length() < module.length()));
+        if (haveKb) sb.append(kbHeading).append(block(kbCut, kbCut.length() < kb.length()));
+        sb.append(appHeading).append(block(appCut, appCut.length() < app.length()));
+        return sb.toString();
+    }
+
     private static String block(String log, boolean cut) {
         String shown = log.trim().isEmpty() ? "(none)\n" : (cut ? CUT_NOTE : "") + (log.endsWith("\n") ? log : log + "\n");
         return "```\n" + shown + "```\n\n";

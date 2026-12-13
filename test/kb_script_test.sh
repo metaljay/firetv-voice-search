@@ -313,6 +313,15 @@ check "extra: amazon id" "id [amazon-id] and token [token] end" "$(sed -n 1p "$T
 check "extra: Authorization and Bearer values" "Authorization: [removed] [removed] more" "$(sed -n 2p "$TMP/amz_out.txt")"
 check "extra: directedId, customerId, Cookie" "directedId=[removed] customerId: [removed] Cookie=[removed]" "$(sed -n 3p "$TMP/amz_out.txt")"
 check "extra: an ordinary line is untouched" "plain line stays 12:00" "$(sed -n 4p "$TMP/amz_out.txt")"
+# the app's Redactor now removes the same four Amazon patterns: the saved log's two filters in a row must equal it
+if [ -n "$JAVA" ] && [ -d "$ROOT/build/test-classes" ]; then
+    redact_stream < "$TMP/amz_in.txt" | redact_extra > "$TMP/amz_sed"
+    "$JAVA" -cp "$ROOT/build/test-classes" RedactDump < "$TMP/amz_in.txt" > "$TMP/amz_java"
+    if cmp -s "$TMP/amz_sed" "$TMP/amz_java"; then echo "PASS Amazon ids, tokens and sign-in values: the script's filters match Redactor"
+    else echo "FAIL Amazon filters differ from Redactor:"; diff "$TMP/amz_sed" "$TMP/amz_java"; fail=$((fail + 1)); fi
+else
+    echo "SKIP Amazon filters against Redactor (no JAVA / compiled tests)"
+fi
 
 # ---- savelog request, end to end with stubs
 reset

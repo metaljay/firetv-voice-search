@@ -1,9 +1,10 @@
 package com.metaljay.stremiovoice;
 
 /**
- * The one place a problem report is handed on. Today nothing is sent from the stick: the report
- * screen shows a QR code, and the person submits the report from their phone with their own GitHub
- * account (ReportBuilder.fallbackUrl). If an automatic sender is added later (for example through
+ * The one place a problem report is handed on. Opening Help uploads the log to dpaste.com
+ * ({@link LogUpload}) and shows a QR code for it; if that fails, the screen shows a code that opens a
+ * new issue with a trimmed log (ReportBuilder.fallbackUrl), which the person submits from their phone
+ * with their own GitHub account. If an automatic sender is added later (for example through
  * a GitHub App), it goes in {@link #send}, and the screen needs no change: it shows the QR code
  * whenever send says the report was not posted.
  */
@@ -11,6 +12,12 @@ final class ReportSender {
 
     /** Where reports go: this project's own Issues page. The one place to change it. */
     static final String REPORT_REPO = "metaljay/firetv-voice-search";
+
+    /**
+     * The page the Help screen's QR code opens (docs/log/index.html, served by GitHub Pages); the paste's
+     * id goes after the "#", which a browser never sends to a server. The one place to change it.
+     */
+    static final String LOG_PAGE = "https://metaljay.github.io/firetv-voice-search/log/#";
 
     /** What came of an attempt to post the report. */
     static final class Result {

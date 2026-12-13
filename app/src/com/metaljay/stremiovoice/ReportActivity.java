@@ -9,13 +9,10 @@ import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
-import android.text.InputType;
 import android.util.Log;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
-import android.view.inputmethod.EditorInfo;
-import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -34,25 +31,19 @@ import java.util.Locale;
 import io.nayuki.qrcodegen.QrCode;
 
 /**
- * "Help" (the settings link): says plainly what a report holds, then shows a QR code that opens it on
- * a phone as a new issue on this project's GitHub page, for the person to check and submit with
- * their own account. ReportSender is asked first, so an automatic sender can be added later
- * without changing this screen. The explanation text is fixed wording agreed with the owner.
+ * "Help" (the settings link): uploads the redacted log to dpaste.com as soon as it opens (once per
+ * visit) and shows a QR code for a small page that gives the phone the link to paste into GitHub.
+ * If the upload fails the screen shows a code that opens a new issue with a trimmed log instead.
+ * The wording on the screen is fixed text agreed with the owner.
  */
 public class ReportActivity extends Activity {
 
     private static final int BODY_MAX = 50000;
     private static final int QR_URL_MAX = 1400; // a QR code can't carry much more than this and still scan from a sofa
     private static final int LOG_LINES = 1500;
-
-    static final String EXPLANATION = "Something not working? Scan a code with your phone to post a report on GitHub. "
-            + "It has your stick model, Fire OS and app versions, language, which supported apps are installed, "
-            + "and Voice Search's recent log, including what was said to the remote. "
-            + "Nothing that identifies you or this stick. You can read and change it before you post.";
+    private static final int KB_LOG_MAX = 300000; // bytes read from each of kb.log.1 and kb.log (beta builds only)
 
     private LinearLayout content;
-    private EditText note;
-    private View send;
     private boolean working = false;
 
     @Override
@@ -66,7 +57,7 @@ public class ReportActivity extends Activity {
         content.setPadding(dp(96), dp(28), dp(96), dp(24));
         scroll.addView(content);
         setContentView(scroll);
-        showQuestion();
+        startUpload(); // one upload per visit to Help
     }
 
     // ----- the screens -----
@@ -76,60 +67,6 @@ public class ReportActivity extends Activity {
         TextView title = text("Help", 34, Color.WHITE);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         content.addView(title);
-    }
-
-    private void showQuestion() {
-        reset();
-        TextView what = text(EXPLANATION, 19, ChooserActivity.GREY);
-        what.setPadding(0, dp(10), 0, dp(14));
-        content.addView(what);
-
-        TextView label = text("What went wrong? (optional)", 17, ChooserActivity.GREY);
-        content.addView(label);
-        note = new EditText(this);
-        note.setSingleLine(true);
-        note.setHint("e.g. \"Netflix did nothing\"");
-        note.setHintTextColor(0xFF6B778C);
-        note.setTextColor(Color.WHITE);
-        note.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
-        note.setInputType(InputType.TYPE_CLASS_TEXT);
-        note.setImeOptions(EditorInfo.IME_ACTION_DONE);
-        note.setMaxEms(40);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = dp(4);
-        content.addView(note, lp);
-
-        LinearLayout buttons = new LinearLayout(this);
-        buttons.setOrientation(LinearLayout.HORIZONTAL);
-        buttons.setPadding(0, dp(16), 0, 0);
-        send = button("Show the code", new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                startSending();
-            }
-        });
-        buttons.addView(send);
-        if (Beta.ON) {
-            View save = button("Save log", new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    saveLog();
-                }
-            });
-            ((LinearLayout.LayoutParams) save.getLayoutParams()).leftMargin = dp(16);
-            buttons.addView(save);
-        }
-        View cancel = button("Cancel", new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                finish();
-            }
-        });
-        ((LinearLayout.LayoutParams) cancel.getLayoutParams()).leftMargin = dp(16);
-        buttons.addView(cancel);
-        content.addView(buttons);
-        send.requestFocus();
     }
 
     private void showMessage(String headline, String detail) {
@@ -154,10 +91,12 @@ public class ReportActivity extends Activity {
         done.requestFocus();
     }
 
-    /** The QR code, with the short address beside it. why: null normally, or why an automatic send failed. */
-    private void showQr(String why, String title, String body) {
+    /**
+     * The QR code with words and an address beside it. The paste's page address when the upload worked
+     * (why == null), otherwise the new-issue address with a trimmed log and the reason it failed.
+     */
+    private void showCode(String url, String headline, String[] lines, String address) {
         reset();
-        String url = ReportBuilder.fallbackUrl(ReportSender.REPORT_REPO, title, body, QR_URL_MAX);
         QrCode qr = null;
         try {
             qr = QrCode.encodeText(url, QrCode.Ecc.LOW);
@@ -175,25 +114,57 @@ public class ReportActivity extends Activity {
         side.setOrientation(LinearLayout.VERTICAL);
         side.setPadding(dp(32), 0, 0, 0);
         row.addView(side, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        TextView h = text(why == null ? "Scan this with your phone" : "Couldn't send it directly: " + why + ".",
-                20, ChooserActivity.ACCENT);
+        TextView h = text(headline, 24, ChooserActivity.ACCENT);
         h.setTypeface(Typeface.DEFAULT_BOLD);
         side.addView(h);
-        TextView how = text(qr != null
-                ? "Point your phone's camera at the code. GitHub opens a new issue with the report filled in (shortened to fit). Sign in to your own GitHub account, check it, then tap Submit new issue."
-                : "Open the address below on your phone and describe what went wrong.", 18, ChooserActivity.GREY);
-        how.setPadding(0, dp(8), 0, dp(8));
-        side.addView(how);
-        side.addView(text(ReportBuilder.shortAddress(ReportSender.REPORT_REPO), 20, Color.WHITE));
+        for (String line : lines) {
+            TextView t = text(line, 18, ChooserActivity.GREY);
+            t.setPadding(0, dp(8), 0, 0);
+            side.addView(t);
+        }
+        TextView addr = text(address, 20, Color.WHITE);
+        addr.setPadding(0, dp(10), 0, 0);
+        side.addView(addr);
+        LinearLayout buttons = new LinearLayout(this);
+        buttons.setOrientation(LinearLayout.HORIZONTAL);
+        buttons.setPadding(0, dp(20), 0, 0);
         View done = button("Done", new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 finish();
             }
         });
-        ((LinearLayout.LayoutParams) done.getLayoutParams()).topMargin = dp(20);
-        side.addView(done);
+        buttons.addView(done);
+        if (Beta.ON) {
+            View save = button("Save log", new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    saveLog();
+                }
+            });
+            ((LinearLayout.LayoutParams) save.getLayoutParams()).leftMargin = dp(16);
+            buttons.addView(save);
+        }
+        side.addView(buttons);
         done.requestFocus();
+    }
+
+    private void showUploaded(String id) {
+        showCode(LogUpload.pageAddress(ReportSender.LOG_PAGE, id), "Problem or bug? Scan to share your log.",
+                new String[] {
+                    "Personal details are taken out. It does include what you said to the remote.",
+                    "Paste the link into a GitHub issue or comment. The log deletes itself after "
+                            + LogUpload.EXPIRY_DAYS + " days.",
+                }, LogUpload.shortLink(id));
+    }
+
+    private void showFallback(String why, String title, String body) {
+        showCode(ReportBuilder.fallbackUrl(ReportSender.REPORT_REPO, title, body, QR_URL_MAX),
+                "Couldn't upload the log: " + why + ".",
+                new String[] {
+                    "Point your phone's camera at the code. GitHub opens a new issue with the report filled in "
+                            + "(shortened to fit). Sign in to your own GitHub account, check it, then tap Submit new issue.",
+                }, ReportBuilder.shortAddress(ReportSender.REPORT_REPO));
     }
 
     // ----- saving the log (beta only) -----
@@ -229,38 +200,34 @@ public class ReportActivity extends Activity {
         }, "save-log").start();
     }
 
-    // ----- sending -----
+    // ----- uploading -----
 
-    private void startSending() {
+    /** Collects the log and uploads it on a background thread, then shows the code (or the fallback). */
+    private void startUpload() {
         if (working) return;
         working = true;
-        final String typed = note.getText().toString();
-        showMessage("Getting the report ready\u2026", "Collecting the recent log.");
+        showMessage("Getting your log ready\u2026", null);
         final Context app = getApplicationContext();
         new Thread(new Runnable() {
             @Override
             public void run() {
-                final String[] titleBody = collect(app, typed);
-                final ReportSender.Result r = ReportSender.send(titleBody[0], titleBody[1]);
+                final String[] titleBody = collect(app);
+                final LogUpload.Result r = LogUpload.upload(titleBody[2], "Voice Search log");
                 runOnUiThread(new Runnable() {
                     @Override
                     public void run() {
                         working = false;
-                        if (isFinishing()) return;
-                        if (r.posted) {
-                            showDone("Sent. Thank you",
-                                    r.issueNumber > 0 ? "Your report is issue #" + r.issueNumber + "." : null);
-                        } else {
-                            showQr(r.why, titleBody[0], titleBody[1]);
-                        }
+                        if (isFinishing() || isDestroyed()) return;
+                        if (r.id != null) showUploaded(r.id);
+                        else showFallback(r.why, titleBody[0], titleBody[1]);
                     }
                 });
             }
-        }).start();
+        }, "upload-log").start();
     }
 
-    /** The report's title and body. Slow (runs logcat), so not on the main thread. */
-    private static String[] collect(Context c, String typedNote) {
+    /** The title, the body for a new-issue link, and the text to upload. Slow (runs logcat), so not on the main thread. */
+    private static String[] collect(Context c) {
         String appVersion = "unknown";
         try {
             appVersion = c.getPackageManager().getPackageInfo(c.getPackageName(), 0).versionName;
@@ -290,9 +257,15 @@ public class ReportActivity extends Activity {
             getprop("ro.serialno"), getprop("ro.boot.serialno"),
             Settings.Secure.getString(c.getContentResolver(), Settings.Secure.ANDROID_ID),
         };
-        String body = ReportBuilder.body(facts, typedNote, ownLog(), moduleLog(c), secrets, BODY_MAX);
+        String appLog = ownLog();
+        String moduleLog = readText(new File(Updater.dir(c), "module.log"), 200000);
+        String body = ReportBuilder.body(facts, "", appLog, moduleLog, secrets, BODY_MAX);
         String title = ReportBuilder.title(appVersion, Build.MODEL, os, def == null ? "none" : def.name);
-        return new String[] {title, body};
+        // Beta builds also keep the keyboard voice-typing log beside module.log; release builds have none.
+        String kbOld = Beta.ON ? readText(new File(Updater.dir(c), "kb.log.1"), KB_LOG_MAX) : "";
+        String kbNew = Beta.ON ? readText(new File(Updater.dir(c), "kb.log"), KB_LOG_MAX) : "";
+        String upload = ReportBuilder.uploadBody(facts, appLog, moduleLog, kbOld, kbNew, secrets, LogUpload.UPLOAD_MAX);
+        return new String[] {title, body, upload};
     }
 
     private static String join(List<String> items) {
@@ -318,15 +291,14 @@ public class ReportActivity extends Activity {
         }
     }
 
-    /** The add-on script's rolling log, written by service.sh into the shared folder. */
-    private static String moduleLog(Context c) {
-        File f = new File(Updater.dir(c), "module.log");
+    /** The first maxBytes of a log file the add-on script writes into the shared folder; "" if it isn't there. */
+    private static String readText(File f, int maxBytes) {
         if (!f.isFile()) return "";
         try (InputStream in = new FileInputStream(f)) {
             java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
             byte[] buf = new byte[4096];
             int n;
-            while ((n = in.read(buf)) > 0 && bytes.size() < 200000) bytes.write(buf, 0, n);
+            while ((n = in.read(buf)) > 0 && bytes.size() < maxBytes) bytes.write(buf, 0, n);
             return new String(bytes.toByteArray(), StandardCharsets.UTF_8);
         } catch (IOException e) {
             return "";

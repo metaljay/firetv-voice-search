@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Your Voice Search log</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 18px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; margin: 0; padding: 24px 20px 40px; max-width: 30rem; margin-inline: auto; }
+  h1 { font-size: 1.5rem; margin: 0 0 .75rem; }
+  p { margin: 0 0 1rem; }
+  .small { font-size: .85rem; opacity: .75; }
+  input { width: 100%; box-sizing: border-box; font: inherit; font-size: 1rem; padding: 12px; margin: 0 0 1rem; border: 1px solid #8888; border-radius: 10px; background: transparent; color: inherit; }
+  .btn { display: block; width: 100%; box-sizing: border-box; text-align: center; text-decoration: none; font: inherit; font-weight: 600; padding: 16px; margin: 0 0 12px; border-radius: 12px; border: 2px solid #1a73e8; background: transparent; color: #1a73e8; cursor: pointer; }
+  .btn.main { background: #1a73e8; color: #fff; font-size: 1.15rem; padding: 20px; }
+  @media (prefers-color-scheme: dark) { .btn { border-color: #8ab4f8; color: #8ab4f8; } .btn.main { background: #8ab4f8; color: #111; } }
+  #msg { min-height: 1.5em; font-weight: 600; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<h1>Your Voice Search log</h1>
+<div id="good" hidden>
+  <p>The log from your TV is saved at this link. It deletes itself 14 days after it was made.</p>
+  <input id="link" readonly aria-label="Link to your log">
+  <button id="copy" class="btn main" type="button">Copy link</button>
+  <p id="msg" role="status"></p>
+  <a id="issues" class="btn" href="https://github.com/metaljay/firetv-voice-search/issues">Open GitHub issues</a>
+  <a id="report" class="btn" href="https://github.com/metaljay/firetv-voice-search/issues/new">New report</a>
+  <p class="small">Paste the link into a GitHub issue or comment. This page keeps nothing and tracks nothing.</p>
+</div>
+<p id="bad" hidden>This link isn't complete. Scan the code on the TV again.</p>
+<script>
+(function () {
+  var REPO = 'https://github.com/metaljay/firetv-voice-search';
+  var PASTE = 'https://dpaste.com/';
+
+  // The id comes from the part of the address after #, which the browser never sends to a server.
+  // Letters and digits only; anything else is refused, so no other address can ever be built.
+  function idFrom(hash) {
+    var id = String(hash || '').replace(/^#/, '');
+    return /^[A-Za-z0-9]{1,32}$/.test(id) ? id : null;
+  }
+
+  var id = idFrom(window.location.hash);
+  var good = document.getElementById('good');
+  var bad = document.getElementById('bad');
+  if (!id) { bad.hidden = false; return; }
+
+  var link = PASTE + id;
+  var box = document.getElementById('link');
+  var msg = document.getElementById('msg');
+  box.value = link;
+  document.getElementById('issues').href = REPO + '/issues';
+  document.getElementById('report').href = REPO + '/issues/new?title=' + encodeURIComponent('Problem report')
+    + '&body=' + encodeURIComponent('Log (deleted after 14 days): ' + link);
+  good.hidden = false;
+
+  function selectIt() { box.focus(); box.select(); box.setSelectionRange(0, link.length); }
+  function copiedOk() { msg.textContent = 'Copied. Paste it into a GitHub comment.'; }
+  function copiedNot() {
+    selectIt();
+    var done = false;
+    try { done = document.execCommand('copy'); } catch (e) { done = false; }
+    if (done) copiedOk(); else msg.textContent = 'The link is selected. Press and hold it, then choose Copy.';
+  }
+  document.getElementById('copy').addEventListener('click', function () {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(link).then(copiedOk, copiedNot);
+    } else {
+      copiedNot();
+    }
+  });
+})();
+</script>
+</body>
+</html>
