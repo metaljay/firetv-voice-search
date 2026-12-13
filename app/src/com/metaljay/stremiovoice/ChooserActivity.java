@@ -63,6 +63,7 @@ public class ChooserActivity extends Activity {
     private TextView note;
     private TextView cwValue;
     private TextView cwDetail;
+    private TextView kbValue;
     private final java.util.Map<String, TileView> tileViews = new java.util.LinkedHashMap<>();
     /** Which view had the focus when the screen was left (a tile's app id, "cw" or a link), to put it back. */
     private String focusKey;
@@ -76,6 +77,17 @@ public class ChooserActivity extends Activity {
     static void saveTargetId(Context context, String id) {
         context.getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(KEY_TARGET, id).commit();
         publishActiveTarget(context);
+    }
+
+    /** "Voice typing in keyboards": the saved choice, or the default (On in a beta, Off in a release). */
+    static boolean kbVoiceOn(Context context) {
+        return SettingsModel.kbVoiceOn(context.getSharedPreferences(PREFS, MODE_PRIVATE)
+                .getString(SettingsModel.KB_VOICE_KEY, null), Beta.ON);
+    }
+
+    static void setKbVoice(Context context, boolean on) {
+        context.getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                .putString(SettingsModel.KB_VOICE_KEY, SettingsModel.kbVoiceValue(on)).commit();
     }
 
     static String tivimatePrewarm(Context context) {
@@ -273,10 +285,18 @@ public class ChooserActivity extends Activity {
 
         LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        clp.topMargin = dp(10);
+        clp.topMargin = dp(8);
         clp.leftMargin = dp(6);
         clp.rightMargin = dp(6);
         col.addView(continueWatchingButton(), clp);
+
+        // The second wide row: keyboards' own voice typing.
+        LinearLayout.LayoutParams klp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        klp.topMargin = dp(8);
+        klp.leftMargin = dp(6);
+        klp.rightMargin = dp(6);
+        col.addView(kbVoiceButton(), klp);
 
         // The four links.
         LinearLayout links = new LinearLayout(this);
@@ -284,7 +304,7 @@ public class ChooserActivity extends Activity {
         links.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        llp.topMargin = dp(16);
+        llp.topMargin = dp(10);
         col.addView(links, llp);
         links.addView(link("Updates", "updates", new View.OnClickListener() {
             @Override
@@ -340,6 +360,7 @@ public class ChooserActivity extends Activity {
         super.onResume();
         buildTiles();
         updateContinueWatching();
+        kbValue.setText(kbVoiceOn(this) ? "On" : "Off");
 
         Updater.Release offer = Updater.available(this);
         updateReady.setVisibility(SettingsModel.updateButtonShows(offer != null,
@@ -382,7 +403,7 @@ public class ChooserActivity extends Activity {
                 final TileView tv = new TileView(t.target, t.selected);
                 tileViews.put(t.target.id, tv);
                 LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(TILE_W), dp(TILE_H));
-                lp.setMargins(dp(6), dp(6), dp(6), dp(6));
+                lp.setMargins(dp(4), dp(4), dp(4), dp(4));
                 line.addView(tv.view, lp);
                 tv.view.setOnFocusChangeListener(new View.OnFocusChangeListener() {
                     @Override
@@ -453,6 +474,48 @@ public class ChooserActivity extends Activity {
             public void onClick(View v) {
                 ContinueWatching.setMaster(ChooserActivity.this, !ContinueWatching.masterOn(ChooserActivity.this));
                 updateContinueWatching();
+            }
+        });
+        return row;
+    }
+
+    /**
+     * The second wide row, "Voice typing in keyboards" On/Off, in the same style as the Continue Watching one.
+     * While a keyboard is showing the voice button goes to Fire TV, so the keyboard's own voice typing works.
+     */
+    private View kbVoiceButton() {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(24), dp(10), dp(24), dp(10));
+        row.setTag("kb");
+        final GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(18));
+        bg.setColor(CARD);
+        row.setBackground(bg);
+
+        TextView title = text("Voice typing in keyboards", 22, Color.WHITE);
+        title.setSingleLine(true);
+        row.addView(title, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        kbValue = text(kbVoiceOn(this) ? "On" : "Off", 24, ACCENT);
+        kbValue.setTypeface(Typeface.DEFAULT_BOLD);
+        row.addView(kbValue);
+
+        row.setFocusable(true);
+        row.setOnFocusChangeListener(new View.OnFocusChangeListener() {
+            @Override
+            public void onFocusChange(View v, boolean hasFocus) {
+                bg.setStroke(hasFocus ? dp(5) : 0, Color.WHITE);
+                bg.setColor(hasFocus ? PANEL : CARD);
+            }
+        });
+        row.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                boolean on = !kbVoiceOn(ChooserActivity.this);
+                setKbVoice(ChooserActivity.this, on);
+                kbValue.setText(on ? "On" : "Off");
             }
         });
         return row;

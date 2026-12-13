@@ -110,6 +110,16 @@ public class ReportActivity extends Activity {
             }
         });
         buttons.addView(send);
+        if (Beta.ON) {
+            View save = button("Save log", new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    saveLog();
+                }
+            });
+            ((LinearLayout.LayoutParams) save.getLayoutParams()).leftMargin = dp(16);
+            buttons.addView(save);
+        }
         View cancel = button("Cancel", new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -186,6 +196,39 @@ public class ReportActivity extends Activity {
         done.requestFocus();
     }
 
+    // ----- saving the log (beta only) -----
+
+    /** Asks the add-on to write the redacted log to Download/voice-search-log.txt, then says how it went. */
+    private void saveLog() {
+        if (working) return;
+        working = true;
+        showMessage("Saving the log\u2026", "This can take up to ten seconds.");
+        final Context app = getApplicationContext();
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                String problem;
+                try {
+                    String token = Updater.request(app, "savelog");
+                    problem = Updater.waitForResult(app, token, 30000);
+                } catch (IOException e) {
+                    problem = e.getMessage();
+                }
+                final String why = problem;
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        working = false;
+                        if (isFinishing() || isDestroyed()) return;
+                        if (why == null) showDone("Saved to Download/voice-search-log.txt",
+                                "Emails, tokens and addresses are removed. Read it, then attach it to the issue.");
+                        else showDone("Couldn't save the log", why);
+                    }
+                });
+            }
+        }, "save-log").start();
+    }
+
     // ----- sending -----
 
     private void startSending() {
@@ -241,6 +284,7 @@ public class ReportActivity extends Activity {
                 "Language", Locale.getDefault().toLanguageTag(),
                 "Default app", def == null ? "none" : def.name,
                 "Supported apps installed", installed.isEmpty() ? "none" : join(installed),
+                "Voice typing in keyboards", ChooserActivity.kbVoiceOn(c) ? "On" : "Off",
                 "debug.alm.enable", getprop("debug.alm.enable"));
         String[] secrets = {
             getprop("ro.serialno"), getprop("ro.boot.serialno"),

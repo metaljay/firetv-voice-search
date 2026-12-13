@@ -252,6 +252,7 @@ public class VoiceService extends Service {
         main.removeCallbacksAndMessages(null);
         pressAtMs = System.currentTimeMillis();
         timing("button down");
+        Log.i(TAG, "press: keyboard " + keyboardState());
         testTarget = null; // a test hook's pretend default lasts for one test search only
         maybeGetTiviMateReady();
 
@@ -280,6 +281,20 @@ public class VoiceService extends Service {
         } catch (RuntimeException e) {
             Log.e(TAG, "could not start listening", e);
             endSession(true, "Voice service not available");
+        }
+    }
+
+    /** What the add-on's "kb_state" file says: "shown", "hidden", or "unknown" (no file: the setting is off or not started). */
+    private String keyboardState() {
+        try {
+            byte[] b = new byte[16];
+            try (java.io.FileInputStream in = new java.io.FileInputStream(new java.io.File(Updater.dir(this), "kb_state"))) {
+                int n = in.read(b);
+                String s = n > 0 ? new String(b, 0, n, StandardCharsets.UTF_8).trim() : "";
+                return "shown".equals(s) || "hidden".equals(s) ? s : "unknown";
+            }
+        } catch (java.io.IOException | RuntimeException e) {
+            return "unknown";
         }
     }
 
