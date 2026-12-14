@@ -44,6 +44,13 @@ From 2.8, Voice Search also puts up to **three cards** at the front of the **Con
 - **The switch:** **Continue Watching On/Off** on the settings screen. Off takes the cards away again within a minute (Amazon's own cards stay). There are no per-app switches, so the five apps are all covered when it is on.
 - **When it updates:** only while the home screen isn't showing (Amazon's home screen only notices changes made behind its back): when the stick goes to sleep or wakes, shortly after you change the switch or remove a card, and shortly after a covered app saves a different title or episode, which a script checks every 15 seconds. If Amazon changes how its home screen stores the row, Voice Search stops writing and the settings screen says **paused**.
 
+## Voice typing in keyboards
+
+From 2.9, **Voice typing in keyboards On/Off** on the settings screen (Off to start with). While it is On and Amazon's on-screen keyboard is showing, for example in a search box, Voice Search leaves the voice button with Fire TV, so Fire TV's own voice typing can fill the box. About 2 seconds after the keyboard closes, the button comes back to Voice Search.
+
+- **Where it works:** only where Amazon's keyboard itself offers voice typing, which depends on the Fire TV's language and region (on the UK test stick Amazon's keyboard refuses it, so there nothing changes). Apps that draw their own keyboard, like YouTube, aren't affected. Pressing the button within about a second of the keyboard opening may still start a Voice Search.
+- **How it knows:** while the switch is On, the add-on script follows the keyboard's own "shown" and "hidden" lines in the system log (tag `IME-FireTVIME` only) with one background reader, and stops it when the switch is Off. It keeps only the latest "shown" or "hidden" in a file of its own; nothing is sent.
+
 ## Privacy: what it reads, writes and sends
 
 What it reads and writes, from the code (`cw/`, run as root by the add-on's `service.sh`):

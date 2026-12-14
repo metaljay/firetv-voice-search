@@ -57,6 +57,7 @@ Voice Search only works on a rooted Fire TV with [Magisk](https://github.com/top
 ## Good to know
 
 - **Alexa steps aside.** While Voice Search is on, the voice button is its own. Say “Alexa” on its own to hand the next press back.
+- **Voice typing in keyboards:** an optional switch leaves the button with Fire TV while its keyboard is open, where Amazon offers voice typing. [Details](docs/GUIDE.md#voice-typing-in-keyboards)
 - **It keeps itself up to date,** but only installs when you choose Install, and you can go back a version. [Updates](docs/GUIDE.md#updates)
 - **Easy to remove:** one Remove button on the settings screen. [Removing](docs/GUIDE.md#removing)
 - **Your viewing history isn’t uploaded.** Some lookups (film details, card pictures) go to public catalogues. [Privacy in full](docs/GUIDE.md#privacy-what-it-reads-writes-and-sends)
