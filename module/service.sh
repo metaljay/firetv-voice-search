@@ -617,7 +617,9 @@ kb_voice_state() {
     kb_log "voice state: ime list: $(ime list -s 2>/dev/null | tr '\n' ' ')"
     kb_kbpid
     if [ -n "$KB_KPID" ]; then
-        kb_log "voice state: keyboard pid $KB_KPID, running $(ps -o etime= -p "$KB_KPID" 2>/dev/null | tr -d ' ')"
+        # The system's own ps (Magisk's busybox ps has no -p); its last line, as it may print an empty header.
+        _kv_ps=/system/bin/ps; [ -x "$_kv_ps" ] || _kv_ps=ps
+        kb_log "voice state: keyboard pid $KB_KPID, running $("$_kv_ps" -o ETIME= -p "$KB_KPID" 2>/dev/null | tail -n 1 | tr -d ' ')"
     else
         kb_log "voice state: keyboard not running"
     fi
@@ -1240,6 +1242,7 @@ appops set "$PKG" SYSTEM_ALERT_WINDOW allow
 install_tile
 am start-foreground-service -n "$SERVICE" >/dev/null 2>&1
 say "started"
+prefs_read   # so the start log says whether the switch is on (the loop reads the settings again: the marker was removed above)
 kb_start_log &
 sleep 3
 cw_due boot

@@ -246,6 +246,10 @@ check "voice state is beta only" 0 "$(wc -c < "$KBLOG" | tr -d ' ')"
 reset
 BETA=1; PV_KB=""; kb_start_log
 check "boot: the voice-state block is written once, beta" "1 1" "$(grep -c 'boot: Voice typing in keyboards is off' "$KBLOG") $(grep -c 'voice state (boot)' "$KBLOG")"
+BETA=1; PV_KB=1; kb_start_log
+check "boot: a saved On is logged as on, beta" "1" "$(grep -c 'boot: Voice typing in keyboards is on' "$KBLOG")"
+PV_KB=""
+check "boot: the settings are read before the start log" "1" "$(awk '/^prefs_read/{r=NR} /^kb_start_log &/{if (r && r==NR-1) print 1}' "$SERVICE")"
 reset
 printf '%s\n' \
   "12-13 11:34:00.001 I/IME-FireTVIME( 1792): Speech recognizer ready" \
