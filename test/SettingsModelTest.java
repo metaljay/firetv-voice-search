@@ -188,7 +188,7 @@ public class SettingsModelTest {
                 SettingsModel.kbVoiceOn(SettingsModel.kbVoiceValue(!SettingsModel.kbVoiceOn(null, true)), true) + ","
                 + SettingsModel.kbVoiceOn(SettingsModel.kbVoiceValue(!SettingsModel.kbVoiceOn("1", true)), true));
         check("kb_voice: the key name", "kb_voice", SettingsModel.KB_VOICE_KEY);
-        check("kb_voice: the beta constant is on in this beta build", true, com.metaljay.stremiovoice.Beta.ON);
+        check("kb_voice: the beta constant is off in a release build", false, com.metaljay.stremiovoice.Beta.ON);
         // 2.8.1 settings: the new key is ignored by the older clean-up, which only looks at cw_app_ switches
         Map<String, Object> mixed = new HashMap<>();
         mixed.put("kb_voice", "0");

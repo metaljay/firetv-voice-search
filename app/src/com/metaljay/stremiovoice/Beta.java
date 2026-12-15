@@ -8,7 +8,7 @@ package com.metaljay.stremiovoice;
  */
 public final class Beta {
 
-    public static final boolean ON = true;
+    public static final boolean ON = false;
 
     private Beta() { }
 }
