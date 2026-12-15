@@ -897,6 +897,14 @@ CW_LAST_TITLE=-60  # the tick of the last "title" run
 # Marks the row as due. The reason decides how soon to look at the home screen again.
 # Reasons: boot, sleep, wake, remove, switch, minute, title, refresh, art, stamp.
 cw_due() {
+    # The last run found Amazon's row missing and is still retrying (or is watching Amazon's files): a
+    # new title or a moved position is no reason to start over. The retry, or the watch, reads all the
+    # history when it runs, so nothing is lost. (Found on the stick: a title watched about once a minute
+    # restarted the count each time and the helper ran every ~35 seconds for 18 minutes.) Sleep, wake,
+    # switch, remove and the rest still start the count afresh.
+    if [ "$CW_LAST" = waiting ]; then
+        case "$1" in title|minute) return 0 ;; esac
+    fi
     [ "$1" = stamp ] || CW_WATCH=0   # anything but a change of Amazon's files starts the count for a missing row afresh
     CW_DUE=1
     CW_REASON=$1

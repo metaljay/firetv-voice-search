@@ -119,6 +119,34 @@ public class CwPickerTest {
         CwKit.check("card id differs per app", !WatchItem.cardId("stremio", "tt1").equals(WatchItem.cardId("nuvio", "tt1")));
         CwKit.check("card id doesn't contain the title id", !WatchItem.cardId("stremio", "tt1234567").contains("1234567") && WatchItem.cardId("stremio", "tt1").length() == 12);
 
+        // the owner's choices: how many cards (1 to 6) and how many days
+        long dayMs = 24L * 60 * 60 * 1000;
+        List<WatchItem> eight = new ArrayList<WatchItem>();
+        String[] apps = {"stremio", "nuvio", "smarttube", "wuplay"};
+        for (int i = 0; i < 8; i++) eight.add(item(apps[i % 4], "t" + i, "movie", (i + 1) * H, 100000, 1000000));
+        CwKit.eq("max 1: only the newest", "[t0]", ids(CardPicker.pick(eight, NONE, NOW, null, 1, 30 * dayMs)).toString());
+        CwKit.eq("max 6 with 8 titles: six, newest first", "[t0, t1, t2, t3, t4, t5]", ids(CardPicker.pick(eight, NONE, NOW, null, 6, 30 * dayMs)).toString());
+        CwKit.eq("max 6 with 4 titles: all four", "[t0, t1, t2, t3]", ids(CardPicker.pick(eight.subList(0, 4), NONE, NOW, null, 6, 30 * dayMs)).toString());
+        List<WatchItem> tv6 = list(
+            item("tivimate", "ch1", "channel", 1 * H, 0, 0),
+            item("tivimate", "ch2", "channel", 2 * H, 0, 0),
+            item("stremio", "a", "movie", 3 * H, 100000, 1000000),
+            item("nuvio", "b", "movie", 4 * H, 100000, 1000000),
+            item("smarttube", "c", "video", 5 * H, 100000, 1000000),
+            item("wuplay", "d", "movie", 6 * H, 100000, 1000000),
+            item("stremio", "e", "movie", 7 * H, 100000, 1000000));
+        CwKit.eq("max 6: TiviMate is still one, and takes only its own slot", "[ch1, a, b, c, d, e]", ids(CardPicker.pick(tv6, NONE, NOW, null, 6, 30 * dayMs)).toString());
+        CwKit.eq("max 2: TiviMate's one card counts as one of the two", "[ch1, a]", ids(CardPicker.pick(tv6, NONE, NOW, null, 2, 30 * dayMs)).toString());
+        List<WatchItem> aged = list(
+            item("stremio", "six", "movie", 6 * DAY, 100000, 1000000),
+            item("nuvio", "eight", "movie", 8 * DAY, 100000, 1000000));
+        CwKit.eq("7 days: a title watched 8 days ago is dropped, one from 6 days ago stays", "[six]", ids(CardPicker.pick(aged, NONE, NOW, null, 3, 7 * dayMs)).toString());
+        CwKit.eq("3 days: both are dropped", "[]", ids(CardPicker.pick(aged, NONE, NOW, null, 3, 3 * dayMs)).toString());
+        CwKit.eq("14 days: both stay", "[six, eight]", ids(CardPicker.pick(aged, NONE, NOW, null, 3, 14 * dayMs)).toString());
+        CwKit.eq("the old form is the same as 3 cards and 30 days", ids(CardPicker.pick(five, NONE, NOW, null, 3, 30 * dayMs)).toString(), ids(CardPicker.pick(five, NONE, NOW)).toString());
+        CwKit.eq("the old form with apps is the same too", ids(CardPicker.pick(tv6, NONE, NOW, null, 3, 30 * dayMs)).toString(), ids(CardPicker.pick(tv6, NONE, NOW, null)).toString());
+        CwKit.eq("the old form keeps the 30-day limit", "[]", ids(CardPicker.pick(list(item("stremio", "x", "movie", 31 * DAY, 100000, 1000000)), NONE, NOW)).toString());
+
         CwKit.done("CardPicker");
     }
 }

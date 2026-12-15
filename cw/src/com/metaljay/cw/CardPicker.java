@@ -11,11 +11,11 @@ import java.util.Set;
 /**
  * Chooses which titles get a Continue Watching card. Pure rules, no Android classes:
  * <ul>
- * <li>at most {@link #MAX_CARDS} in total across every app, the most recently watched first;</li>
+ * <li>at most {@link #MAX_CARDS} in total across every app (the owner can choose 1 to 6), the most recently watched first;</li>
  * <li>TiviMate at most one of them;</li>
  * <li>a series in progress shows its next episode once the current one is finished (95%),
  *     otherwise the partly watched episode; a finished film shows nothing;</li>
- * <li>untouched for 30 days: gone;</li>
+ * <li>untouched for 30 days (the owner can choose 3, 7, 14 or 30): gone;</li>
  * <li>a title the owner removed stays hidden until it is watched again.</li>
  * </ul>
  */
@@ -43,6 +43,15 @@ public final class CardPicker {
      * null means every app). A card for an app that can't be opened is worse than none.
      */
     public static List<WatchItem> pick(List<WatchItem> items, Map<String, Long> removedAt, long now, Set<String> available) {
+        return pick(items, removedAt, now, available, MAX_CARDS, EXPIRY_MS);
+    }
+
+    /**
+     * As above, with the owner's choices: how many cards in total (1 to 6) and how long a title may
+     * go unwatched before it is dropped. The old forms call this with 3 cards and 30 days.
+     */
+    public static List<WatchItem> pick(List<WatchItem> items, Map<String, Long> removedAt, long now, Set<String> available,
+                                       int maxCards, long expiryMs) {
         List<WatchItem> sorted = new ArrayList<WatchItem>();
         for (WatchItem it : items) if (available == null || available.contains(it.app)) sorted.add(it);
         Collections.sort(sorted, new Comparator<WatchItem>() {
@@ -54,8 +63,8 @@ public final class CardPicker {
         Set<String> seen = new HashSet<String>();
         boolean haveTiviMate = false;
         for (WatchItem it : sorted) {
-            if (out.size() >= MAX_CARDS) break;
-            WatchItem card = candidate(it, removedAt, now);
+            if (out.size() >= maxCards) break;
+            WatchItem card = candidate(it, removedAt, now, expiryMs);
             if (card == null) continue;
             if (!seen.add(card.cardId())) continue;   // one card per title
             if (WatchItem.TIVIMATE.equals(card.app)) {
@@ -68,8 +77,8 @@ public final class CardPicker {
     }
 
     /** The card this item would give, or null if it gives none. */
-    static WatchItem candidate(WatchItem it, Map<String, Long> removedAt, long now) {
-        if (it.lastWatchedMs <= 0 || now - it.lastWatchedMs > EXPIRY_MS) return null;
+    static WatchItem candidate(WatchItem it, Map<String, Long> removedAt, long now, long expiryMs) {
+        if (it.lastWatchedMs <= 0 || now - it.lastWatchedMs > expiryMs) return null;
         Long removed = removedAt.get(it.cardId());
         if (removed != null && it.lastWatchedMs <= removed.longValue()) return null;
         // Channels (TiviMate) have no position: the last one watched is the card.

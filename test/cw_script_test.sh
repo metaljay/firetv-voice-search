@@ -338,6 +338,41 @@ check "waiting: the row is back: runs, stops watching" "$((last + 3)) 0 ok" "$(r
 OUT="cw: state=waiting cards=0 wrote=0 reason=the row isn't saved right now wall=500ms"
 cw_due sleep; cw_tick
 check "waiting: a new request starts the retries again" "0 1" "$CW_WATCH $CW_DUE"
+# --- the row missing while a new title is watched about once a minute: the title runs must not start the
+# count again (found on the stick: the helper ran every ~35 s for 18 minutes). Same gaps as above.
+rm -f "$UPD/screen"
+CW_STREMIO="$TMP/core.xml"; CW_HIST_MARK="$TMP/history.mark"; rm -f "$CW_HIST_MARK"; cp "$(dirname "$SERVICE")/../test/fixtures/cw/stremio_core.xml" "$CW_STREMIO"
+CW_TICK=0; CW_DUE=0; CW_NEXT=0; CW_WATCH=0; CW_TRIES=0; CW_LAST=ok; CW_LAST_RUN=0; CW_LAST_TITLE=-60; CW_FP=""; CW_FP_NEW=""; CW_POS_MOVED=0
+CW_STAMP=a; CACHE=a; PV_MODE=b; PV_MASTER=""; : > "$RUNSF"; : > "$LOG"
+OUT="cw: state=waiting cards=0 wrote=0 reason=the row isn't saved right now wall=500ms"
+cw_due sleep
+quiet_runs=""; quiet_seen=0; quiet_last=0; flip=0
+while [ "$CW_TICK" -lt 2100 ]; do
+    if [ $((CW_TICK % 60)) -eq 0 ] && [ "$CW_TICK" -gt 0 ]; then
+        if [ "$flip" = 0 ]; then next_episode; flip=1; else prev_episode; flip=0; fi
+        saved
+    fi
+    cw_tick
+    if [ "$(runs)" -gt "$quiet_seen" ]; then
+        [ "$quiet_last" -gt 0 ] && quiet_runs="$quiet_runs $((CW_TICK - quiet_last))"
+        quiet_last=$CW_TICK; quiet_seen=$(runs)
+    fi
+done
+check "missing row, a new title every minute: the gaps still follow the back-off" " 30 30 30 30 60 120 240 480 960" "$quiet_runs"
+check "missing row, a new title every minute: the first run plus nine retries only" 10 "$(runs)"
+check "missing row, a new title every minute: no run was started by a title" 0 "$(grep -c '\[title\]' "$LOG")"
+check "missing row, a new title every minute: then watching Amazon's files, not due" "0 1" "$CW_DUE $CW_WATCH"
+cw_due minute
+check "missing row: a position-moved (minute) reason changes nothing either" "0 1 10" "$CW_DUE $CW_WATCH $(runs)"
+cw_due wake
+check "missing row: a wake request still starts the count afresh" "1 0 0 0" "$CW_DUE $CW_WATCH $CW_TRIES $CW_NEXT"
+# with the last run fine, a title still gets its run (the existing behaviour)
+CW_LAST=ok; CW_DUE=0; cw_due title
+check "last run fine: a title reason still makes the helper due" "1 title" "$CW_DUE $CW_REASON"
+CW_LAST=error; CW_DUE=0; cw_due title
+check "last run failed: a title reason still makes the helper due" "1 title" "$CW_DUE $CW_REASON"
+CW_LAST=waiting; CW_DUE=0; CW_WATCH=0
+OUT="cw: state=waiting cards=0 wrote=0 reason=the row isn't saved right now wall=500ms"
 # --- asleep (the app wrote "off"): one retry after 30 s, then only watching Amazon's files, no sooner
 # than 5 minutes after the last run; with the screen on the full schedule stays
 echo off > "$UPD/screen"

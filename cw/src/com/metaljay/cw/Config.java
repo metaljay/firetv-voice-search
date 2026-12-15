@@ -14,6 +14,8 @@ public final class Config {
 
     public static final String MASTER = "cw_master";
     public static final String MODE = "cw_mode";      // "a" = on sleep only, "b" = on sleep + a check each minute
+    public static final String MAX_CARDS = "cw_max";  // "1" to "6", default 3
+    public static final String DAYS = "cw_days";      // "3", "7", "14" or "30", default 30
     public static final String[] APPS = {
         WatchItem.STREMIO, WatchItem.NUVIO, WatchItem.SMARTTUBE, WatchItem.TIVIMATE, WatchItem.WUPLAY
     };
@@ -50,6 +52,22 @@ public final class Config {
     public boolean master() { return on(MASTER); }
 
     public boolean appOn(String app) { return master() && on(appKey(app)); }
+
+    /** How many cards the owner wants on the home screen: 1 to 6, and 3 when nothing (or nothing usable) is saved. */
+    public int maxCards() {
+        String v = values.get(MAX_CARDS);
+        if (v != null && v.length() == 1 && v.charAt(0) >= '1' && v.charAt(0) <= '6') return v.charAt(0) - '0';
+        return 3;
+    }
+
+    /** Titles not watched for this many days are hidden: 3, 7, 14 or 30 (30 when nothing usable is saved). */
+    public int expiryDays() {
+        String v = values.get(DAYS);
+        if ("3".equals(v)) return 3;
+        if ("7".equals(v)) return 7;
+        if ("14".equals(v)) return 14;
+        return 30;
+    }
 
     public String mode() { return "a".equals(values.get(MODE)) ? "a" : "b"; }
 }

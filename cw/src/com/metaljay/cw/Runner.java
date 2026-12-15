@@ -106,7 +106,8 @@ public final class Runner {
         }
         String readNote = notes.toString();
         if (!items.isEmpty() && e.meta != null) Engine.resolveNext(items, e.now, e.meta);
-        List<WatchItem> picks = master ? CardPicker.pick(items, removed, e.now, e.available) : new ArrayList<WatchItem>();
+        List<WatchItem> picks = master ? CardPicker.pick(items, removed, e.now, e.available,
+                cfg.maxCards(), cfg.expiryDays() * 24L * 60 * 60 * 1000) : new ArrayList<WatchItem>();
 
         if (e.art != null) {
             File artFile = new File(e.cwDir, "art.json");
