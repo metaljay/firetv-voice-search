@@ -10,8 +10,8 @@
 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.metaljay.voicesearchtile"
-    android:versionCode="5"
-    android:versionName="2.9.1">
+    android:versionCode="6"
+    android:versionName="2.9.1.1">
 
     <uses-sdk
         android:minSdkVersion="28"

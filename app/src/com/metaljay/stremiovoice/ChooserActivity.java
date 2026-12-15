@@ -79,7 +79,7 @@ public class ChooserActivity extends Activity {
         publishActiveTarget(context);
     }
 
-    /** "Voice typing in keyboards": the saved choice, or the default (On in a beta, Off in a release). */
+    /** "Voice typing in keyboards": the saved choice, or Off. */
     static boolean kbVoiceOn(Context context) {
         return SettingsModel.kbVoiceOn(context.getSharedPreferences(PREFS, MODE_PRIVATE)
                 .getString(SettingsModel.KB_VOICE_KEY, null), Beta.ON);

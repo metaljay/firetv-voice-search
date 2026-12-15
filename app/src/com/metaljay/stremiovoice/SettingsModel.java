@@ -213,12 +213,11 @@ public final class SettingsModel {
 
     /**
      * Whether "Voice typing in keyboards" is On: a saved "1" is On and a saved "0" is Off; when nothing
-     * (or anything else) is saved it starts On in a beta build and Off in a release.
+     * (or anything else) is saved it is Off. {@code beta} is kept for callers but no longer changes the
+     * answer: a beta only adds logging.
      */
     public static boolean kbVoiceOn(String savedValue, boolean beta) {
-        if ("1".equals(savedValue)) return true;
-        if ("0".equals(savedValue)) return false;
-        return beta;
+        return "1".equals(savedValue);
     }
 
     /** What a press of that switch saves. */

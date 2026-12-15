@@ -54,15 +54,16 @@ BEARER_VAL="BearerSecret"
 getprop() { case "$1" in ro.serialno) echo "SERIAL1234" ;; *) echo "stub-$1" ;; esac; }
 ime() { echo "com.amazon.tv.ime/.FireTVIME"; }
 settings() { echo "com.amazon.tv.ime/.FireTVIME"; }
+ps() { echo "  01:23:45"; }
 
 ALEXA_LEFT=0; KB_HELD=0; PV_KB=""; BETA=1; ALEXA_WINDOW=15; RUN_VER=2.8.90; RUN_CODE=15
 eval "$(extract cw_read_screen)"
-for f in kb_is_logcat kb_reader_loop kb_reader_start kb_reader_stop kb_enabled kb_forget_state kb_release_close redact_extra kb_rotate kb_log kb_start_log kb_snapshot kb_parse kb_pkg_of kb_who kb_give_back kb_set_state kb_drop kb_tick check_alexa redact_stream do_savelog; do
+for f in kb_is_logcat kb_reader_loop kb_reader_start kb_reader_stop kb_enabled kb_forget_state kb_release_close redact_extra kb_rotate kb_log kb_kbpid kb_voice_state kb_setting_changed kb_start_log kb_snapshot kb_parse kb_pkg_of kb_who kb_give_back kb_set_state kb_drop kb_tick check_alexa redact_stream do_savelog; do
     [ -n "$(extract $f)" ] || { echo "FAIL could not find $f in service.sh"; exit 1; }
     eval "$(extract $f)"
 done
 # the variables the section starts with
-KB_N=0; KB_STATE=""; KB_LOG_MAX=524288; KB_DEAD_SAID=0; KB_GRACE=2; KB_GRACE_LEFT=0; KB_NEXT=0; KB_START_SAID=0
+KB_N=0; KB_STATE=""; KB_LOG_MAX=524288; KB_DEAD_SAID=0; KB_GRACE=2; KB_GRACE_LEFT=0; KB_NEXT=0; KB_START_SAID=0; KB_WAS=""; KB_LASTPID=""; KB_KPID=""
 echo on > "$UPD/screen"
 
 KB_RAW="$TMP/raw"; KB_LCPID="$TMP/lc.pid"; KB_READER=""
@@ -71,7 +72,7 @@ RAWSET() { echo "$1" > "$KB_RAW"; }
 FAKES=""
 fake_reader() { [ -n "$KB_READER" ] && kill "$KB_READER" 2>/dev/null; sleep 300 & KB_READER=$!; FAKES="$FAKES $KB_READER"; }
 trap 'kill $FAKES $KB_READER 2>/dev/null; rm -rf "$TMP"' EXIT
-reset() { : > "$PROPS"; : > "$DUMPS"; : > "$CMDS"; ALIVE=1; ALEXA_LEFT=0; KB_HELD=0; KB_STATE=""; KB_N=0; KB_GRACE_LEFT=0; KB_NEXT=0; KB_START_SAID=0; PV_KB=1; BETA=1; fake_reader; RAWSET hidden; echo on > "$UPD/screen"; rm -f "$UPD/kb_state" "$UPD"/kb.log*; }
+reset() { : > "$PROPS"; : > "$DUMPS"; : > "$CMDS"; ALIVE=1; ALEXA_LEFT=0; KB_HELD=0; KB_STATE=""; KB_N=0; KB_GRACE_LEFT=0; KB_NEXT=0; KB_START_SAID=0; KB_WAS=""; KB_LASTPID=""; PV_KB=1; BETA=1; fake_reader; RAWSET hidden; echo on > "$UPD/screen"; rm -f "$UPD/kb_state" "$UPD"/kb.log*; }
 
 # ---- the parse, with the real lines from the stick
 reset
@@ -161,7 +162,7 @@ PV_KB=""; BETA=0; RAWSET shown; kb_tick
 check "nothing saved, release: off, not held" 0 "$KB_HELD"
 PV_KB=""; BETA=1; kb_tick
 RAWSET shown; kb_tick
-check "nothing saved, beta: on, held" 1 "$KB_HELD"
+check "nothing saved, beta: still off, not held (a beta only adds the log)" 0 "$KB_HELD"
 reset
 BETA=0; RAWSET shown; kb_tick; RAWSET hidden; kb_tick; kb_tick; kb_tick
 check "release build: works, writes no kb.log" "debug.alm.enable=true no" "$(lastprop) $([ -e "$KBLOG" ] && echo yes || echo no)"
@@ -220,10 +221,59 @@ kb_tick
 check "reader can't start: logged once, nothing held" "0 1" "$KB_HELD $(grep -c "couldn't start" "$KBLOG")"
 eval "$kb_reader_start_orig"
 
+# ---- beta 2.9.1.1: the switch starts Off, and the new kb.log lines
+reset
+PV_KB=""; BETA=1; kill "$KB_READER" 2>/dev/null; KB_READER=""
+kb_tick; kb_tick
+check "beta, nothing saved: the watcher doesn't start" "no 0" "$([ -n "$KB_READER" ] && echo yes || echo no) $([ -e "$KBLOG" ] && grep -c 'watcher started' "$KBLOG" || echo 0)"
+check "beta, nothing saved: no 'setting' line from the first look" 0 "$([ -e "$KBLOG" ] && grep -c 'setting o' "$KBLOG" || echo 0)"
+PV_KB=1; kb_tick
+check "saved 1: the watcher starts" yes "$([ -n "$KB_READER" ] && kill -0 "$KB_READER" 2>/dev/null && echo yes)"
+check "saved 1: one 'setting on' line with the uptime, one voice-state block, one snapshot" "1 1 1" "$(grep -c 'setting on: uptime' "$KBLOG") $(grep -c 'voice state (setting on)' "$KBLOG") $(grep -c 'logcat snapshot' "$KBLOG")"
+check "voice state: alm, locale, the five secure settings, ime list, keyboard pid and time" "1 1 1 1 1" "$(grep -c 'debug.alm.enable=stub-debug.alm.enable locale=stub-persist.sys.locale' "$KBLOG") $(grep -c 'voice_interaction_service=com.amazon.tv.ime/.FireTVIME voice_recognition_service=com.amazon.tv.ime/.FireTVIME assistant=com.amazon' "$KBLOG") $(grep -c 'default_input_method=.* enabled_input_methods=' "$KBLOG") $(grep -c 'voice state: ime list: com.amazon' "$KBLOG") $(grep -c 'keyboard pid 4242, running 01:23:45' "$KBLOG")"
+kb_tick
+check "setting still on: nothing more is logged" "1 1" "$(grep -c 'setting on: uptime' "$KBLOG") $(grep -c 'voice state (' "$KBLOG")"
+PV_KB=0; kb_tick
+check "saved 0: 'setting off' logged once, with its own voice state" "1 1 2" "$(grep -c 'setting off: uptime' "$KBLOG") $(grep -c 'voice state (setting off)' "$KBLOG") $(grep -c 'logcat snapshot' "$KBLOG")"
+kb_tick
+check "setting still off: nothing more" 1 "$(grep -c 'setting off: uptime' "$KBLOG")"
+reset
+BETA=0; PV_KB=0; kb_tick; PV_KB=1; kb_tick; PV_KB=0; kb_tick
+check "release build: a change writes no kb.log" no "$([ -e "$KBLOG" ] && echo yes || echo no)"
+reset
+kb_voice_state boot; BETA=0; : > "$KBLOG"; kb_voice_state boot
+check "voice state is beta only" 0 "$(wc -c < "$KBLOG" | tr -d ' ')"
+reset
+BETA=1; PV_KB=""; kb_start_log
+check "boot: the voice-state block is written once, beta" "1 1" "$(grep -c 'boot: Voice typing in keyboards is off' "$KBLOG") $(grep -c 'voice state (boot)' "$KBLOG")"
+reset
+printf '%s\n' \
+  "12-13 11:34:00.001 I/IME-FireTVIME( 1792): Speech recognizer ready" \
+  "12-13 11:34:00.002 I/IME-FireTVIME( 1792): mic button hidden" \
+  "12-13 11:34:00.003 I/IME-FireTVIME( 1792): Mic permission ok" \
+  "12-13 11:34:00.004 I/IME-FireTVIME( 1792): Recognition service bound" \
+  "12-13 11:34:00.005 I/IME-FireTVIME( 1792): onStartInput, restarting=true" \
+  "12-13 11:34:00.006 I/IME-FireTVIME( 1792): Something unrelated happened" | kb_reader_loop
+check "reader: speech, mic, Mic, recognition and onStartInput lines reach kb.log; an unrelated line doesn't" "5 0" "$(grep -c 'keyboard says:' "$KBLOG") $(grep -c 'unrelated' "$KBLOG")"
+check "reader: the log never holds the raw logcat prefix" 0 "$(grep -c 'I/IME-FireTVIME' "$KBLOG")"
+# keyboard open: alm and pid on the line; restarted line only when the pid changed since the last open
+reset
+RAWSET shown; kb_tick
+check "keyboard open: debug.alm.enable and the keyboard pid are on the line" 1 "$(grep -c 'keyboard open: .*debug.alm.enable=stub-debug.alm.enable keyboard pid=4242' "$KBLOG")"
+check "first open: no 'restarted' line" 0 "$(grep -c 'keyboard restarted' "$KBLOG")"
+RAWSET hidden; kb_tick; kb_tick; kb_tick
+RAWSET shown; kb_tick
+check "second open, same pid: no 'restarted' line" 0 "$(grep -c 'keyboard restarted' "$KBLOG")"
+RAWSET hidden; kb_tick; kb_tick; kb_tick
+pidof() { echo 5151; }
+RAWSET shown; kb_tick
+check "second open, new pid: 'keyboard restarted' line with both pids" 1 "$(grep -c 'keyboard restarted: pid 4242 -> 5151' "$KBLOG")"
+pidof() { [ "$ALIVE" = 1 ] && echo 4242; }
+
 # ---- kb.log: start lines and rotation
 reset
 kb_start_log
-check "start log: model, ime list and current ime" "1 1 1" "$(grep -c 'model=stub-ro.product.model' "$KBLOG") $(grep -c 'ime list: com.amazon.tv.ime/.FireTVIME' "$KBLOG") $(grep -c 'current ime: com.amazon' "$KBLOG")"
+check "start log: model, ime list and current ime" "1 1 1" "$(grep -c 'model=stub-ro.product.model' "$KBLOG") $(grep -c 'start: ime list: com.amazon.tv.ime/.FireTVIME' "$KBLOG") $(grep -c 'current ime: com.amazon' "$KBLOG")"
 reset
 KB_LOG_MAX=2000
 i=0; while [ $i -lt 100 ]; do kb_log "line $i padding padding padding padding padding"; i=$((i + 1)); done
@@ -356,7 +406,7 @@ PREFS_OLD="$FX/prefs_2.8.1.xml"
 sed_check() { PREFS=$1; PV_ACTIVE=""; PV_MASTER=""; PV_MODE=""; PV_KB=""; prefs_read; echo "$PV_ACTIVE $PV_MASTER $PV_MODE [$PV_KB]"; }
 eval "$(extract prefs_read)"
 check "2.8.1 settings load in 2.8.90 (no kb_voice: empty, so the default applies)" "stremio 1 b []" "$(sed_check "$PREFS_OLD")"
-PV_KB=""; BETA=1; kb_enabled; check "2.8.1 settings: default is On in the beta" 0 "$?"
+PV_KB=""; BETA=1; kb_enabled; check "2.8.1 settings: default is Off in the beta too" 1 "$?"
 PV_KB=""; BETA=0; kb_enabled; check "2.8.1 settings: default is Off in a release" 1 "$?"
 check "2.8.90 settings with kb_voice=0" "stremio 1 b [0]" "$(sed_check "$FX/prefs_2.8.90.xml")"
 # the 2.8.1 script's own prefs_read must ignore the new key

@@ -70,8 +70,8 @@ prop() { grep "^$2=" "$1" 2>/dev/null | head -n 1 | cut -d= -f2- | tr -d '\r'; }
 
 RUN_VER=$(prop "$MODDIR/module.prop" version)
 RUN_CODE=$(prop "$MODDIR/module.prop" versionCode)
-# "beta=1" in module.prop: a beta build. It turns on "Voice typing in keyboards" when nothing is saved,
-# and the detailed keyboard log (kb.log). The 2.9.0 release removes the line.
+# "beta=1" in module.prop: a beta build. It turns on the detailed keyboard log (kb.log) only; "Voice typing
+# in keyboards" is Off until the user turns it On, in a beta as in a release. A release removes the line.
 BETA=$(prop "$MODDIR/module.prop" beta)
 [ "$BETA" = 1 ] || BETA=0
 
@@ -573,14 +573,12 @@ KB_SHOWN=""; KB_IME=""; KB_UID=""; KB_PKG=""   # the last parse (kb_parse)
 KBLOG="$UPD/kb.log"        # beta only; the app's folder, owned like module.log
 KB_LOG_MAX=524288          # 512 KB, then it moves to kb.log.1
 KB_DEAD_SAID=0             # 1: "app not running" has been logged for this stretch
+KB_WAS=""                  # on or off: the setting as kb_tick last saw it (beta log only); empty before the first tick
+KB_KPID=""; KB_LASTPID=""  # the keyboard's pid now, and at the last open (beta log only)
 
-# Is "Voice typing in keyboards" on? A saved 1 or 0 wins; nothing saved: on in a beta, off in a release.
+# Is "Voice typing in keyboards" on? Only a saved 1 (nothing saved: off, in a beta too).
 kb_enabled() {
-    case "$PV_KB" in
-        1) return 0 ;;
-        0) return 1 ;;
-    esac
-    [ "$BETA" = 1 ]
+    [ "$PV_KB" = 1 ]
 }
 
 # Moves kb.log to kb.log.1 when it has passed 512 KB.
@@ -602,6 +600,38 @@ kb_log() {
     kb_rotate
 }
 
+# The keyboard's pid (Amazon's, first one if several) into KB_KPID; empty when it isn't running.
+kb_kbpid() {
+    KB_KPID=$(pidof com.amazon.tv.ime 2>/dev/null)
+    KB_KPID=${KB_KPID%% *}
+}
+
+# The voice state, a few lines in kb.log (beta only): what decides whether the keyboard's voice button
+# shows. $1 says why it was written. "ime list" is slow, so this runs on a change or at boot only.
+kb_voice_state() {
+    [ "$BETA" = 1 ] || return 0
+    read -r _kv_up _kv_rest 2>/dev/null < /proc/uptime
+    kb_log "voice state ($1): uptime ${_kv_up%%.*} s, debug.alm.enable=$(getprop debug.alm.enable) locale=$(getprop persist.sys.locale)"
+    kb_log "voice state: voice_interaction_service=$(settings get secure voice_interaction_service 2>/dev/null) voice_recognition_service=$(settings get secure voice_recognition_service 2>/dev/null) assistant=$(settings get secure assistant 2>/dev/null)"
+    kb_log "voice state: default_input_method=$(settings get secure default_input_method 2>/dev/null) enabled_input_methods=$(settings get secure enabled_input_methods 2>/dev/null)"
+    kb_log "voice state: ime list: $(ime list -s 2>/dev/null | tr '\n' ' ')"
+    kb_kbpid
+    if [ -n "$KB_KPID" ]; then
+        kb_log "voice state: keyboard pid $KB_KPID, running $(ps -o etime= -p "$KB_KPID" 2>/dev/null | tr -d ' ')"
+    else
+        kb_log "voice state: keyboard not running"
+    fi
+}
+
+# The setting was turned On or Off (beta only): say so, then the voice state and the filtered system log.
+kb_setting_changed() {
+    [ "$BETA" = 1 ] || return 0
+    read -r _kc_up _kc_rest 2>/dev/null < /proc/uptime
+    kb_log "setting $1: uptime ${_kc_up%%.*} s"
+    kb_voice_state "setting $1"
+    kb_snapshot
+}
+
 # Once at start (beta only; run in the background, "ime list" is slow).
 kb_start_log() {
     [ "$BETA" = 1 ] || return 0
@@ -610,6 +640,8 @@ kb_start_log() {
     kb_log "start: ime list: $(ime list -s 2>/dev/null | tr '\n' ' ')"
     kb_log "start: current ime: $(settings get secure default_input_method 2>/dev/null)"
     kb_log "start: only Amazon's keyboard (IME-FireTVIME log lines) is watched; other keyboards never hold the button"
+    if kb_enabled; then kb_log "boot: Voice typing in keyboards is on"; else kb_log "boot: Voice typing in keyboards is off"; fi
+    kb_voice_state boot
 }
 
 # The filtered system log, after a keyboard that held the button has closed (beta only).
@@ -726,7 +758,7 @@ kb_is_logcat() {
 }
 
 # What the reader does with each line the Amazon keyboard logs. The window lines make the state; the
-# voice-input and start lines go to kb.log (beta), because they say why voice typing is or isn't there.
+# voice, speech, mic, recognition and start lines go to kb.log (beta), because they say why voice typing is or isn't there.
 kb_reader_loop() {
     while IFS= read -r _kr_l; do
         case "$_kr_l" in
@@ -736,7 +768,7 @@ kb_reader_loop() {
                 _kr_p=${_kr_l#*IME-FireTVIME(}; _kr_p=${_kr_p%%)*}; _kr_p=${_kr_p##* }
                 case "$_kr_p" in ""|*[!0-9]*) echo shown > "$KB_RAW" ;; *) echo "shown $_kr_p" > "$KB_RAW" ;; esac ;;
             *"Input method window is hidden from user"*) echo hidden > "$KB_RAW" ;;
-            *"Voice input is"*|*"onStartInputView"*) kb_log "keyboard says: ${_kr_l#*: }" ;;
+            *[Vv]oice*|*[Ss]peech*|*[Mm]ic*|*[Rr]ecogn*|*onStartInput*) kb_log "keyboard says: ${_kr_l#*: }" ;;
         esac
     done
 }
@@ -766,6 +798,13 @@ kb_reader_stop() {
 # Called once a second. A close is only believed after KB_GRACE seconds, counted in these calls (not
 # the clock): Fire TV's own voice overlay can hide the keyboard for a moment while it is dictating.
 kb_tick() {
+    if [ "$BETA" = 1 ]; then
+        if kb_enabled; then _kb_now=on; else _kb_now=off; fi
+        if [ "$_kb_now" != "$KB_WAS" ]; then
+            [ -n "$KB_WAS" ] && kb_setting_changed "$_kb_now"
+            KB_WAS=$_kb_now
+        fi
+    fi
     if ! kb_enabled; then
         if [ -n "$KB_READER" ] || [ -e "$KB_RAW" ]; then kb_reader_stop; fi
         kb_drop "setting off"; kb_forget_state
@@ -812,7 +851,12 @@ kb_tick() {
                     # The one dumpsys, on an open only: which keyboard, and which app (by uid).
                     kb_parse "$(dumpsys input_method 2>/dev/null)"
                     kb_pkg_of "$KB_UID"
-                    kb_log "keyboard open: ime=${KB_IME:-?} app=${KB_PKG:-?} (uid ${KB_UID:-?}); button: $(kb_who)"
+                    kb_kbpid
+                    kb_log "keyboard open: ime=${KB_IME:-?} app=${KB_PKG:-?} (uid ${KB_UID:-?}); debug.alm.enable=$(getprop debug.alm.enable) keyboard pid=${KB_KPID:-?}; button: $(kb_who)"
+                    if [ -n "$KB_LASTPID" ] && [ "$KB_LASTPID" != "$KB_KPID" ]; then
+                        kb_log "keyboard restarted: pid $KB_LASTPID -> ${KB_KPID:-?} since the last open"
+                    fi
+                    KB_LASTPID=$KB_KPID
                 fi
             fi
             return 0
