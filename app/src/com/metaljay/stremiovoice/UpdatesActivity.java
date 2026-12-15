@@ -18,10 +18,10 @@ import java.io.IOException;
 
 /**
  * The Updates screen, opened from the settings screen (the Updates link or "Update ready") or from
- * the "Voice Search is ready" notification: the installed version, one Checks On/Off switch (On
- * checks weekly; a saved Daily or Monthly is kept until the switch is used), Check now, Install
- * when a version is ready, the restart choice, and Go back when a previous version is kept.
- * The Back button leaves.
+ * the "Voice Search is ready" notification: the installed version and when it last checked, a
+ * Check for updates row (Daily, Weekly, Monthly or Off; a press goes to the next), Check now,
+ * Install and Skip this version when a version is ready, the restart choice, and Go back when a
+ * previous version is kept. The Back button leaves.
  *
  * Nothing installs without a tap here. The install itself is done by the add-on's
  * service.sh (see Updater); this screen only asks and shows what it says back.
@@ -93,6 +93,7 @@ public class UpdatesActivity extends Activity {
         View focus = null;
 
         body.addView(line("Version " + Updater.installedVersion(this), 22, Color.WHITE));
+        body.addView(line("Last checked: " + Updater.lastCheckText(this), 18, ChooserActivity.GREY));
         if (!message.isEmpty()) {
             TextView m = line(message, 20, messageColor);
             m.setTypeface(Typeface.DEFAULT_BOLD);
@@ -104,7 +105,7 @@ public class UpdatesActivity extends Activity {
 
         String staged = Updater.stagedVersion(this);
         Updater.Release offer = Updater.available(this);
-        if (offer != null && Updater.isSkipped(this, offer.version) && !checkedHere) offer = null;
+        if (offer != null && !SettingsModel.offerVisible(Updater.isSkipped(this, offer.version), checkedHere)) offer = null;
         String previous = Updater.previousVersion(this);
 
         if (staged != null) {
@@ -135,12 +136,19 @@ public class UpdatesActivity extends Activity {
                     install(shown);
                 }
             });
-            body.addView(buttonRow(install));
+            // Skip hides this version until a later one comes out (Check now still shows it).
+            View skip = button("Skip this version", "skip", new Runnable() {
+                @Override
+                public void run() {
+                    skipVersion(shown);
+                }
+            });
+            body.addView(buttonRow(install, skip));
             focus = install;
         }
 
-        // The one switch: are updates checked for (weekly) at all.
-        View checks = checksSwitch();
+        // How often updates are checked for: Daily, Weekly, Monthly or Off.
+        View checks = checksRow();
         body.addView(checks);
 
         // Check now, and Go back when a previous version is kept.
@@ -181,8 +189,8 @@ public class UpdatesActivity extends Activity {
         focus.requestFocus();
     }
 
-    /** "Check for updates   On/Off": one press flips it. On saves Weekly, Off saves Off. */
-    private View checksSwitch() {
+    /** "Check for updates   Weekly": one press goes to the next choice (Daily, Weekly, Monthly, Off, round again) and saves it. */
+    private View checksRow() {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
@@ -199,7 +207,7 @@ public class UpdatesActivity extends Activity {
 
         row.addView(text("Check for updates", 22, Color.WHITE),
                 new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        final TextView value = text(SettingsModel.checksOn(Updater.frequency(this)) ? "On" : "Off", 24, ChooserActivity.ACCENT);
+        final TextView value = text(UpdateSchedule.label(Updater.frequency(this)), 24, ChooserActivity.ACCENT);
         value.setTypeface(Typeface.DEFAULT_BOLD);
         row.addView(value);
 
@@ -213,12 +221,20 @@ public class UpdatesActivity extends Activity {
         row.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                boolean on = !SettingsModel.checksOn(Updater.frequency(UpdatesActivity.this));
-                Updater.setFrequency(UpdatesActivity.this, SettingsModel.frequencyForSwitch(on));
-                value.setText(on ? "On" : "Off");
+                String next = UpdateSchedule.next(Updater.frequency(UpdatesActivity.this));
+                Updater.setFrequency(UpdatesActivity.this, next);
+                value.setText(UpdateSchedule.label(next));
             }
         });
         return row;
+    }
+
+    /** Skip this version: it is not offered again (or announced) until a later one comes out. */
+    private void skipVersion(Updater.Release release) {
+        Updater.skip(this, release.version);
+        checkedHere = false; // the skipped version is hidden until Check now is used
+        say("Version " + release.version + " is skipped. Check now shows it again.", ChooserActivity.ACCENT);
+        refresh("check");
     }
 
     private String offerText(Updater.Release r) {

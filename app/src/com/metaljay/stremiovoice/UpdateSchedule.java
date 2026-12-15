@@ -24,6 +24,21 @@ public final class UpdateSchedule {
         return WEEKLY;
     }
 
+    /** What a press of the Updates screen's frequency row saves next: Daily, Weekly, Monthly, Off, then round to Daily. */
+    public static String next(String saved) {
+        String f = normalise(saved);
+        if (DAILY.equals(f)) return WEEKLY;
+        if (WEEKLY.equals(f)) return MONTHLY;
+        if (MONTHLY.equals(f)) return OFF;
+        return DAILY;
+    }
+
+    /** The word the row shows for a saved choice. */
+    public static String label(String saved) {
+        String f = normalise(saved);
+        return Character.toUpperCase(f.charAt(0)) + f.substring(1);
+    }
+
     /**
      * Whether the scheduled job should check now. A last check of 0 means never.
      * A last check in the future (the stick's clock was wrong at the time) counts as due.

@@ -54,6 +54,18 @@ public class UpdateScheduleTest {
         same("unknown becomes weekly", "weekly", UpdateSchedule.normalise("hourly"));
         same("off is kept", "off", UpdateSchedule.normalise("off"));
 
+        // the frequency row on the Updates screen: Daily, Weekly, Monthly, Off, round again
+        same("row: daily goes to weekly", "weekly", UpdateSchedule.next("daily"));
+        same("row: weekly goes to monthly", "monthly", UpdateSchedule.next("weekly"));
+        same("row: monthly goes to off", "off", UpdateSchedule.next("monthly"));
+        same("row: off goes round to daily", "daily", UpdateSchedule.next("off"));
+        same("row: nothing saved counts as weekly, so the next is monthly", "monthly", UpdateSchedule.next(null));
+        same("row: label for daily", "Daily", UpdateSchedule.label("daily"));
+        same("row: label for weekly", "Weekly", UpdateSchedule.label("weekly"));
+        same("row: label for monthly", "Monthly", UpdateSchedule.label("monthly"));
+        same("row: label for off", "Off", UpdateSchedule.label("off"));
+        same("row: label when nothing is saved", "Weekly", UpdateSchedule.label(null));
+
         System.out.println(failures == 0 ? "All schedule cases pass." : failures + " schedule case(s) FAILED.");
         System.exit(failures == 0 ? 0 : 1);
     }

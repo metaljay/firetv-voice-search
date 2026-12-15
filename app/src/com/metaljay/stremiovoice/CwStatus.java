@@ -52,8 +52,41 @@ public final class CwStatus {
         if (state == null) return "On";
         if ("paused".equals(state)) return "Continue Watching paused: Amazon's home screen changed";
         if ("error".equals(state)) return "On (the last update didn't work, trying again later)";
-        if ("waiting".equals(state)) return "On (waiting for the home screen)";
+        if ("waiting".equals(state)) return "On (waiting: Amazon's Continue watching row is missing right now)";
+        if ("held".equals(state)) return "On (waiting for the home screen)";
         return "On";
+    }
+
+    /**
+     * The longer status for the Continue Watching page: what is wrong in plain words, or when the
+     * row was last updated and how many cards it holds. Null when there is nothing to say yet (the
+     * helper hasn't run) or the switch is off.
+     *
+     * @param time the clock time of the last update, as hh:mm (the screen works it out in its own time zone)
+     */
+    public static String pageLine(boolean masterOn, String statusText, String time) {
+        if (!masterOn) return null;
+        String state = field(statusText, "state");
+        if (state == null) return null;
+        if ("paused".equals(state)) return "Paused: Amazon's home screen changed";
+        if ("waiting".equals(state)) {
+            return "Waiting: Amazon's Continue watching row is missing right now. Your cards come back when it does.";
+        }
+        if ("held".equals(state)) return "Waiting for the home screen";
+        if ("error".equals(state)) return "The last update didn't work, trying again later";
+        return updatedLine(statusText, time);
+    }
+
+    /** "Last updated 09:27 · 3 cards" (or "1 card"), or null when the status has no time yet. */
+    public static String updatedLine(String statusText, String time) {
+        if (time == null || time.isEmpty() || time(statusText) <= 0) return null;
+        int n = 0;
+        try {
+            n = Integer.parseInt(String.valueOf(field(statusText, "cards")));
+        } catch (NumberFormatException ignored) {
+            // no count: shown as 0 cards
+        }
+        return "Last updated " + time + " \u00b7 " + n + (n == 1 ? " card" : " cards");
     }
 
     /** True if the status says the helper stopped because Amazon's home screen changed. */

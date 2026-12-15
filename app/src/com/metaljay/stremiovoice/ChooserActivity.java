@@ -33,7 +33,7 @@ import java.util.Set;
 
 /**
  * The Voice Search settings screen, all on one screen: a tile for each app (the voice button
- * searches in the picked one), one Continue Watching On/Off button and four small links (Updates,
+ * searches in the picked one), one Continue Watching row (it opens its own page) and four small links (Updates,
  * Help, Support, Remove), plus an "Update ready" button when an update is waiting. Opened from the
  * small "Voice Search" tile app (Amazon's home screen hides system apps such as this one) or by
  * saying "Voice Search settings". A pick is saved at once and read on every search, so nothing
@@ -435,7 +435,7 @@ public class ChooserActivity extends Activity {
 
     // ----- Continue Watching -----
 
-    /** The one On/Off button. A press flips it and saves at once; the add-on redraws the home screen's row. */
+    /** The Continue Watching row: shows On or Off (or what is wrong); a press opens the Continue Watching page. */
     private View continueWatchingButton() {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
@@ -472,8 +472,7 @@ public class ChooserActivity extends Activity {
         row.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                ContinueWatching.setMaster(ChooserActivity.this, !ContinueWatching.masterOn(ChooserActivity.this));
-                updateContinueWatching();
+                startActivity(new Intent(ChooserActivity.this, CwSettingsActivity.class));
             }
         });
         return row;

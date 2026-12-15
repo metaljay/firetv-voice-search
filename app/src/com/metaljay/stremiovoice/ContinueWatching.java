@@ -54,18 +54,50 @@ final class ContinueWatching {
         prefs(c).edit().putString("cw_mode", mode).commit();
     }
 
-    private static final String KEY_MIGRATED = "settings_v28";
+    /** How many cards go on the home screen (1 to 6; 3 when nothing is saved). */
+    static int maxCards(Context c) {
+        return SettingsModel.cwMax(prefs(c).getString(SettingsModel.CW_MAX_KEY, null));
+    }
+
+    /** Saves the card count and asks for the row to be redrawn (the add-on does it within about a minute). */
+    static void setMaxCards(Context c, int n) {
+        prefs(c).edit().putString(SettingsModel.CW_MAX_KEY, String.valueOf(SettingsModel.cwMax(String.valueOf(n)))).commit();
+        requestUpdate(c, "switch");
+    }
+
+    /** Titles not watched for this many days are hidden (3, 7, 14 or 30; 30 when nothing is saved). */
+    static int days(Context c) {
+        return SettingsModel.cwDays(prefs(c).getString(SettingsModel.CW_DAYS_KEY, null));
+    }
+
+    static void setDays(Context c, int days) {
+        prefs(c).edit().putString(SettingsModel.CW_DAYS_KEY, String.valueOf(SettingsModel.cwDays(String.valueOf(days)))).commit();
+        requestUpdate(c, "switch");
+    }
+
+    /** One covered app's switch (the helper reads the same "cw_app_" key); On unless a "0" is saved. */
+    static boolean appOn(Context c, String app) {
+        return SettingsModel.cwAppOn(prefs(c).getString(SettingsModel.CW_APP_PREFIX + app, null));
+    }
+
+    static void setAppOn(Context c, String app, boolean on) {
+        prefs(c).edit().putString(SettingsModel.CW_APP_PREFIX + app, on ? "1" : "0").commit();
+        requestUpdate(c, "switch");
+    }
+
+    private static final String KEY_MIGRATED = SettingsModel.MIGRATED_KEY;
 
     /**
-     * 2.8's one-screen settings has no per-app switches, so an "off" saved by an earlier test build
+     * 2.8's one-screen settings had no per-app switches, so an "off" saved by an earlier test build
      * would hide that app's cards for good. The first time this runs it removes them (the helper reads
-     * a missing value as on) and, if it removed any, asks for the row to be redrawn. Safe to call often.
+     * a missing value as on) and, if it removed any, asks for the row to be redrawn. It sets its marker
+     * first, so the per-app switches of the Continue Watching page (2.9.1) are never cleared. Safe to call often.
      */
     static void migrate(Context c) {
         SharedPreferences p = prefs(c);
         if ("1".equals(p.getString(KEY_MIGRATED, null))) return;
         SharedPreferences.Editor e = p.edit();
-        java.util.List<String> stale = SettingsModel.staleAppOffKeys(p.getAll());
+        java.util.List<String> stale = SettingsModel.migrationClears(p.getAll());
         for (String key : stale) e.remove(key);
         e.putString(KEY_MIGRATED, "1").commit();
         if (!stale.isEmpty() && masterOn(c)) requestUpdate(c, "switch");
@@ -99,6 +131,14 @@ final class ContinueWatching {
 
     static String statusLine(Context c) {
         return CwStatus.line(masterOn(c), statusText(c));
+    }
+
+    /** The longer status for the Continue Watching page (null when there is nothing to say yet). */
+    static String pageStatus(Context c) {
+        String text = statusText(c);
+        long t = CwStatus.time(text);
+        String clock = t <= 0 ? null : new java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(new java.util.Date(t));
+        return CwStatus.pageLine(masterOn(c), text, clock);
     }
 
     /** What a card opens: its entry in the private index, or null (an old card the index no longer knows). */

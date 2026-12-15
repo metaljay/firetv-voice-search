@@ -10,7 +10,7 @@
 <tr>
 <td width="33%" valign="top"><img src="docs/readme/listening.png" alt="The listening bar along the bottom of the TV while the voice button is held"><br><b>01 · Your app, straight away</b><br>Say “Bluey” and Stremio opens on its results for Bluey. No Alexa chat, no Amazon screen in between.</td>
 <td width="33%" valign="top"><img src="docs/readme/pick-row.png" alt="Illustration: a row of matching titles to choose from"><br><b>02 · Pick from a row</b><br>For Nuvio and WuPlay, a row of matching titles appears. Choose one and it opens.</td>
-<td width="33%" valign="top"><img src="docs/readme/continue.png" alt="Illustration: Continue Watching cards on the Fire TV home screen"><br><b>03 · Carry on watching</b><br>Up to three cards on the home screen for whatever you’re part-way through.</td>
+<td width="33%" valign="top"><img src="docs/readme/continue.png" alt="Illustration: Continue Watching cards on the Fire TV home screen"><br><b>03 · Carry on watching</b><br>Up to six cards (three to start with) on the home screen for whatever you’re part-way through.</td>
 </tr>
 </table>
 

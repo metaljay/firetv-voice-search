@@ -66,7 +66,7 @@ run_tests() {
         "$APP_SRC/com/metaljay/stremiovoice/LogUpload.java" test/LogUploadTest.java \
         $APP_SRC/com/metaljay/stremiovoice/CardTarget.java $APP_SRC/com/metaljay/stremiovoice/CwStatus.java test/CwAppTest.java \
         $CW_PURE test/CwKit.java test/CwSmileTest.java test/CwPickerTest.java test/CwReaderTest.java \
-        test/CwRowTest.java test/CwRunnerTest.java test/CwMiscTest.java test/CwArtTest.java test/CwAppsTest.java \
+        test/CwRowTest.java test/CwRunnerTest.java test/CwMiscTest.java test/CwArtTest.java test/CwAppsTest.java test/CwSettingsTest.java \
         tile/src/com/metaljay/voicesearchtile/DeviceSupport.java test/DeviceSupportTest.java \
         test/RedactorTest.java test/ReportBuilderTest.java \
         test/QueryCleanerTest.java test/TargetsTest.java test/ResultRankerTest.java \
@@ -86,7 +86,7 @@ run_tests() {
     "$JAVA" -cp build/test-classes ReportBuilderTest
     "$JAVA" -cp build/test-classes LogUploadTest
     "$JAVA" -cp build/test-classes DeviceSupportTest
-    for t in CwSmileTest CwPickerTest CwReaderTest CwRowTest CwRunnerTest CwMiscTest CwArtTest CwAppTest CwAppsTest; do
+    for t in CwSmileTest CwPickerTest CwReaderTest CwRowTest CwRunnerTest CwMiscTest CwArtTest CwAppTest CwAppsTest CwSettingsTest; do
         "$JAVA" -cp build/test-classes "$t"
     done
     echo "== Accessibility-list tests (plain sh)"

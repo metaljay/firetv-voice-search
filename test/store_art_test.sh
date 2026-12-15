@@ -21,8 +21,8 @@ check "store art: no fourth screenshot" 3 "$(ls "$M/images/tvScreenshots" | wc -
 check "store art: title.txt" "Voice Search" "$(cat "$M/title.txt" 2>/dev/null)"
 
 # the current version, in the three places that carry it
-check "version: app" "2.9.0 16" "$(sed -n 's/.*android:versionName="\([^"]*\)".*/\1/p' "$ROOT/app/AndroidManifest.xml" | head -n 1) $(sed -n 's/.*android:versionCode="\([0-9]*\)".*/\1/p' "$ROOT/app/AndroidManifest.xml" | head -n 1)"
-check "version: add-on" "2.9.0 16" "$(sed -n 's/^version=//p' "$ROOT/module/module.prop") $(sed -n 's/^versionCode=//p' "$ROOT/module/module.prop")"
-check "version: setup app (its code goes up every release)" "2.9.0 4" "$(sed -n 's/.*android:versionName="\([^"]*\)".*/\1/p' "$ROOT/tile/AndroidManifest.xml" | head -n 1) $(sed -n 's/.*android:versionCode="\([0-9]*\)".*/\1/p' "$ROOT/tile/AndroidManifest.xml" | head -n 1)"
+check "version: app" "2.9.1 17" "$(sed -n 's/.*android:versionName="\([^"]*\)".*/\1/p' "$ROOT/app/AndroidManifest.xml" | head -n 1) $(sed -n 's/.*android:versionCode="\([0-9]*\)".*/\1/p' "$ROOT/app/AndroidManifest.xml" | head -n 1)"
+check "version: add-on" "2.9.1 17" "$(sed -n 's/^version=//p' "$ROOT/module/module.prop") $(sed -n 's/^versionCode=//p' "$ROOT/module/module.prop")"
+check "version: setup app (its code goes up every release)" "2.9.1 5" "$(sed -n 's/.*android:versionName="\([^"]*\)".*/\1/p' "$ROOT/tile/AndroidManifest.xml" | head -n 1) $(sed -n 's/.*android:versionCode="\([0-9]*\)".*/\1/p' "$ROOT/tile/AndroidManifest.xml" | head -n 1)"
 
 [ "$fail" -eq 0 ] && echo "All store listing and version cases pass." || { echo "$fail store listing / version case(s) FAILED."; exit 1; }

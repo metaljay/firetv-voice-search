@@ -162,6 +162,11 @@ public class SettingsModelTest {
         check("saved daily is untouched until the switch is used", "daily", UpdateSchedule.normalise("daily"));
         check("saved monthly is untouched until the switch is used", "monthly", UpdateSchedule.normalise("monthly"));
 
+        // ----- Skip this version: hidden until Check now is used on the Updates screen -----
+        check("offer: not skipped is shown", true, SettingsModel.offerVisible(false, false));
+        check("offer: skipped is hidden", false, SettingsModel.offerVisible(true, false));
+        check("offer: skipped but Check now was used is shown again", true, SettingsModel.offerVisible(true, true));
+
         // ----- the "Update ready" button -----
         check("button: nothing waiting", false, SettingsModel.updateButtonShows(false, false, false));
         check("button: an update is waiting", true, SettingsModel.updateButtonShows(true, false, false));
