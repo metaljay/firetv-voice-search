@@ -59,6 +59,15 @@ public final class Targets {
             this.searchLink = searchLink;
             this.spokenNames = spokenNames;
         }
+
+        /**
+         * True for the apps that look titles up in a catalogue (Stremio, Nuvio, WuPlay): what was heard
+         * is checked against titles searched for before. Never for SmartTube, TiviMate, Amazon search
+         * or the open-only apps.
+         */
+        public boolean checksTitles() {
+            return this == STREMIO || this == NUVIO || this == WUPLAY;
+        }
     }
 
     public static final Target STREMIO = new Target(

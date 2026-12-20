@@ -188,6 +188,14 @@ public class TargetsTest {
         checkS("cw switches: none installed, none shown", "[]", ids(Targets.coveredInstalled(covered, installed(launcher))));
         checkS("cw switches: an unknown app id is ignored", "[nuvio]", ids(Targets.coveredInstalled(new String[] {"zzz", "nuvio"}, installed(nuvio))));
 
+        // Which apps get their heard title checked against titles searched for before
+        for (Target t : new Target[] {Targets.STREMIO, Targets.NUVIO, Targets.WUPLAY}) {
+            checkS("title check on for " + t.id, "true", String.valueOf(t.checksTitles()));
+        }
+        for (Target t : new Target[] {Targets.SMARTTUBE, Targets.TIVIMATE, Targets.AMAZON, Targets.NETFLIX, Targets.YOUTUBE}) {
+            checkS("title check off for " + t.id, "false", String.valueOf(t.checksTitles()));
+        }
+
         System.out.println(failures == 0 ? "All target cases pass." : failures + " target case(s) FAILED.");
         System.exit(failures == 0 ? 0 : 1);
     }

@@ -50,8 +50,13 @@ public class ListeningBar {
     }
 
     public void showSearching() {
+        showSearching("Searching…");
+    }
+
+    /** The searching wave with a line of its own, e.g. what a heard title was changed to. */
+    public void showSearching(String text) {
         if (!ensureShown()) return;
-        label.setText("Searching…");
+        label.setText(text);
         wave.setSearching(true);
         startRipple(800);
     }

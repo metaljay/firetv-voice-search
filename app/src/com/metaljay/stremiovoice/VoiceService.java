@@ -10,6 +10,9 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.graphics.drawable.Icon;
+import android.media.AudioAttributes;
+import android.media.AudioFocusRequest;
+import android.media.AudioManager;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
@@ -26,6 +29,8 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Foreground service. The system sends a broadcast when the remote's voice
@@ -69,8 +74,8 @@ public class VoiceService extends Service {
     private static final String TIVIMATE_MAIN = "ar.tvplayer.tv.ui.MainActivity";
     /** How long the next press belongs to Alexa after "Alexa" was said (the script's window is the same). */
     private static final long ALEXA_WINDOW_MS = 15000;
-    /** Shown when nothing usable was heard. */
-    private static final String MSG_NOT_CAUGHT = "Didn't catch that. Try again";
+    /** The titles this household has searched for (see TitleFixer), kept in the app's own files. */
+    private static final String KNOWN_FILE = "known_titles";
 
     /** How long the TiviMate helper stays on after TiviMate was reached by name (it is not the default). */
     private static final long BY_NAME_HELPER_MS = 60000;
@@ -102,6 +107,16 @@ public class VoiceService extends Service {
     private int session = 0;
     private boolean active = false;   // a press is being handled
     private boolean released = false; // its button-up has arrived
+    private long releasedAtMs = 0;    // when, for telling a tap from a hold
+    private boolean retried = false;  // this press has already listened again after an early timeout
+    private KeyEvent pressEvent;      // the press's key event, kept so listening can be started again
+    private boolean destroyed = false;
+
+    /** Held while the button is held, so the programme goes quiet and the microphone hears the person. */
+    private AudioFocusRequest audioFocus;
+    private final Object knownLock = new Object();
+    private List<TitleFixer.Known> known; // loaded on first use; newest first
+    private final AtomicBoolean learning = new AtomicBoolean(false);
 
     /** An app was installed, removed or replaced: the app the button searches in may have changed. */
     private final BroadcastReceiver packageReceiver = new BroadcastReceiver() {
@@ -216,6 +231,7 @@ public class VoiceService extends Service {
     @Override
     public void onDestroy() {
         Log.i(TAG, "service stopped");
+        destroyed = true;
         try {
             unregisterReceiver(keyReceiver);
             unregisterReceiver(packageReceiver);
@@ -226,6 +242,7 @@ public class VoiceService extends Service {
         main.removeCallbacksAndMessages(null);
         later.removeCallbacksAndMessages(null);
         destroyRecognizer();
+        giveBackAudioFocus();
         bar.hide();
         super.onDestroy();
     }
@@ -245,9 +262,14 @@ public class VoiceService extends Service {
     // ----- one press of the voice button -----
 
     private void onButtonDown(KeyEvent event) {
+        boolean interrupted = active;
         if (active) endSession(true);
+        // A recogniser that was still working for the last press is not reused: start clean.
+        if (interrupted) destroyRecognizer();
         active = true;
         released = false;
+        retried = false;
+        pressEvent = event;
         final int mine = ++session;
         main.removeCallbacksAndMessages(null);
         pressAtMs = System.currentTimeMillis();
@@ -267,21 +289,68 @@ public class VoiceService extends Service {
             }
         }, MAX_HOLD_MS);
 
+        takeAudioFocus();
         try {
-            if (recognizer == null) {
-                recognizer = SpeechRecognizer.createSpeechRecognizer(this, SPEECH_SERVICE);
-                recognizer.setRecognitionListener(new Listener());
-            }
-            Intent request = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                    .putExtra(EXTRA_KEY_EVENT, event)
-                    .setPackage(SPEECH_SERVICE.getPackageName());
-            recognizer.startListening(request);
-            Log.i(TAG, "startListening called");
+            startRecognizer(event);
         } catch (RuntimeException e) {
             Log.e(TAG, "could not start listening", e);
             endSession(true, "Voice service not available");
         }
+    }
+
+    /** Makes the recogniser if there is none, and starts it listening for this press. */
+    private void startRecognizer(KeyEvent event) {
+        if (recognizer == null) {
+            Listener l = new Listener();
+            recognizer = SpeechRecognizer.createSpeechRecognizer(this, SPEECH_SERVICE);
+            l.owner = recognizer;
+            recognizer.setRecognitionListener(l);
+        }
+        Intent request = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                .putExtra(EXTRA_KEY_EVENT, event)
+                .setPackage(SPEECH_SERVICE.getPackageName());
+        recognizer.startListening(request);
+        Log.i(TAG, "startListening called");
+    }
+
+    /**
+     * Amazon's speech service only asks for "may duck", so without this the programme keeps playing
+     * into the microphone. A failure to get focus is logged and otherwise ignored.
+     */
+    private void takeAudioFocus() {
+        if (audioFocus != null) return;
+        try {
+            AudioManager audio = (AudioManager) getSystemService(AUDIO_SERVICE);
+            AudioFocusRequest request = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+                    .setAudioAttributes(new AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+                    .build();
+            int result = audio.requestAudioFocus(request);
+            audioFocus = request;
+            if (result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) Log.i(TAG, "audio focus taken");
+            else Log.w(TAG, "audio focus not given (" + result + "), carrying on");
+        } catch (RuntimeException e) {
+            Log.w(TAG, "could not take audio focus", e);
+        }
+    }
+
+    private void giveBackAudioFocus() {
+        if (audioFocus == null) return;
+        try {
+            AudioManager audio = (AudioManager) getSystemService(AUDIO_SERVICE);
+            audio.abandonAudioFocusRequest(audioFocus);
+            Log.i(TAG, "audio focus given back");
+        } catch (RuntimeException e) {
+            Log.w(TAG, "could not give audio focus back", e);
+        }
+        audioFocus = null;
+    }
+
+    /** How long the button was (or has so far been) held, in ms. */
+    private long heldMs() {
+        return (released ? releasedAtMs : System.currentTimeMillis()) - pressAtMs;
     }
 
     /** What the add-on's "kb_state" file says: "shown", "hidden", or "unknown" (no file: the setting is off or not started). */
@@ -328,6 +397,7 @@ public class VoiceService extends Service {
     private void onButtonUp() {
         if (!active || released) return;
         released = true;
+        releasedAtMs = System.currentTimeMillis();
         final int mine = session;
         bar.showSearching();
         try {
@@ -344,6 +414,7 @@ public class VoiceService extends Service {
                 if (session == mine && active) {
                     Log.w(TAG, "no result within " + RESULT_TIMEOUT_MS + " ms, giving up");
                     endSession(true, "No answer from the voice service");
+                    destroyRecognizer(); // an errored connection may be dead; the next press starts clean
                 }
             }
         }, RESULT_TIMEOUT_MS);
@@ -363,6 +434,7 @@ public class VoiceService extends Service {
         active = false;
         released = false;
         main.removeCallbacksAndMessages(null);
+        giveBackAudioFocus();
         if (cancel && recognizer != null) {
             try {
                 recognizer.cancel();
@@ -385,11 +457,11 @@ public class VoiceService extends Service {
     }
 
     /** What the bar says when the speech service reports an error. */
-    private static String errorMessage(int code) {
+    private String errorMessage(int code) {
         switch (code) {
             case SpeechRecognizer.ERROR_NO_MATCH:
             case SpeechRecognizer.ERROR_SPEECH_TIMEOUT:
-                return MSG_NOT_CAUGHT;
+                return QueryCleaner.notCaughtMessage(heldMs());
             default:
                 return "Voice service error: " + errorName(code);
         }
@@ -407,12 +479,14 @@ public class VoiceService extends Service {
     }
 
     private void handleResult(ArrayList<String> candidates) {
+        giveBackAudioFocus(); // the words are in: the programme can come back up
         if (candidates == null || candidates.isEmpty()) {
             Log.i(TAG, "result was empty");
-            endSession(false, MSG_NOT_CAUGHT);
+            endSession(false, QueryCleaner.notCaughtMessage(heldMs()));
             return;
         }
         String heard = candidates.get(0);
+        Log.i(TAG, "guesses: " + candidates.size());
         Log.i(TAG, "heard: \"" + heard + "\"");
         timing("words heard");
         if (QueryCleaner.isAlexaRequest(heard)) {
@@ -446,7 +520,7 @@ public class VoiceService extends Service {
         boolean wantChannel = forTiviMate && QueryCleaner.endsWithChannel(heard);
         Log.i(TAG, "search words: \"" + words + "\"");
         if (words.isEmpty()) {
-            endSession(false, MSG_NOT_CAUGHT);
+            endSession(false, QueryCleaner.MSG_NOT_CAUGHT);
             return;
         }
         final int mine = session;
@@ -466,6 +540,18 @@ public class VoiceService extends Service {
             }
         } else {
             if (target != Targets.TIVIMATE) PendingSearch.dropGettingReady(); // "... on stremio", etc.
+            if (target != null && target.checksTitles()) {
+                // Stremio, Nuvio and WuPlay: put a mis-heard title right if it is close to one searched before.
+                TitleFixer.Decision d = TitleFixer.decide(words, otherGuesses(candidates), knownTitles());
+                active = false;
+                released = false;
+                if (d.action == TitleFixer.Action.CHECK) {
+                    checkThenSearch(mine, target, d, note);
+                } else {
+                    searchTitle(mine, target, words, d, note);
+                }
+                return;
+            }
             Targets.Target opened = openTarget(target, words, wantChannel);
             if (note != null && opened != null) {
                 bar.showMessage(note);
@@ -475,12 +561,147 @@ public class VoiceService extends Service {
         }
         active = false;
         released = false;
+        lingerThenHide(mine);
+    }
+
+    private void lingerThenHide(final int mine) {
         main.postDelayed(new Runnable() {
             @Override
             public void run() {
                 if (session == mine && !active) bar.hide();
             }
         }, BAR_LINGER_MS);
+    }
+
+    // ----- checking the heard title against titles searched for before -----
+
+    /** The recogniser's other guesses, cleaned the same way as the first; empty ones left out. */
+    private static List<String> otherGuesses(List<String> candidates) {
+        List<String> out = new ArrayList<>();
+        for (int i = 1; i < candidates.size(); i++) {
+            String g = QueryCleaner.clean(candidates.get(i), false);
+            if (!g.isEmpty()) out.add(g);
+        }
+        return out;
+    }
+
+    private List<TitleFixer.Known> knownTitles() {
+        synchronized (knownLock) {
+            if (known == null) {
+                String text = null;
+                try {
+                    File f = new File(Updater.dir(this), KNOWN_FILE);
+                    if (f.isFile()) text = new String(java.nio.file.Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
+                } catch (IOException | RuntimeException e) {
+                    Log.w(TAG, "could not read the known titles", e);
+                }
+                known = TitleFixer.parse(text);
+            }
+            return known;
+        }
+    }
+
+    /** Adds a title (or moves it to the front) and saves the list. */
+    private void rememberTitle(String name, TitleFixer.Known used) {
+        synchronized (knownLock) {
+            List<TitleFixer.Known> now = knownTitles();
+            known = name != null ? TitleFixer.remember(now, name) : TitleFixer.touch(now, used);
+            try {
+                File dir = Updater.dir(this);
+                File tmp = new File(dir, KNOWN_FILE + ".tmp");
+                try (FileOutputStream out = new FileOutputStream(tmp)) {
+                    out.write(TitleFixer.format(known).getBytes(StandardCharsets.UTF_8));
+                }
+                if (!tmp.renameTo(new File(dir, KNOWN_FILE))) Log.w(TAG, "could not save the known titles");
+            } catch (IOException | RuntimeException e) {
+                Log.w(TAG, "could not save the known titles", e);
+            }
+        }
+    }
+
+    /**
+     * The heard words are close to a known title, so the catalogue decides. Off the main thread; the
+     * bar stays on "Searching" meanwhile, and the answer is used only if it is still the same press.
+     */
+    private void checkThenSearch(final int mine, final Targets.Target target, final TitleFixer.Decision d, final String note) {
+        bar.showSearching();
+        main.removeCallbacksAndMessages(null);
+        Log.i(TAG, "checking \"" + d.search + "\" in the catalogue (near a title searched before, " + d.rule + ")");
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                TitleFixer.Decision answer;
+                try {
+                    ResultsActivity.Answer a = ResultsActivity.quickLookup(d.search, TitleFixer.LOOKUP_BUDGET_MS);
+                    answer = TitleFixer.resolve(d.search, d.near, d.rule, namesOf(a), a.films != null && a.shows != null);
+                } catch (RuntimeException e) {
+                    Log.w(TAG, "catalogue check failed: " + e);
+                    answer = TitleFixer.resolve(d.search, d.near, d.rule, null, false);
+                }
+                final TitleFixer.Decision result = answer;
+                main.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (destroyed || session != mine || active) {
+                            Log.i(TAG, "catalogue answer dropped, a newer press has taken over");
+                            return;
+                        }
+                        searchTitle(mine, target, d.search, result, note);
+                    }
+                });
+            }
+        }, "title-check").start();
+    }
+
+    private static List<String> namesOf(ResultsActivity.Answer a) {
+        List<String> names = new ArrayList<>();
+        if (a.films != null) for (ResultRanker.Item i : a.films) names.add(i.name);
+        if (a.shows != null) for (ResultRanker.Item i : a.shows) names.add(i.name);
+        return names;
+    }
+
+    /** Opens the app's search for what the decision says, tells the user if it differs from what was heard. */
+    private void searchTitle(int mine, Targets.Target target, String heardWords, TitleFixer.Decision d, String note) {
+        String words = d.search;
+        if (d.corrected) Log.i(TAG, "corrected: \"" + heardWords + "\" -> \"" + words + "\" (" + d.rule + ")");
+        if (d.remember != null || d.used != null) rememberTitle(d.remember, d.used);
+        Targets.Target opened = openTarget(target, words, false);
+        if (note != null && opened != null) {
+            bar.showMessage(note);
+        } else if (d.corrected && opened != null && target.mode == Targets.Mode.APP_SEARCH) {
+            bar.showSearching("Searching for \"" + words + "\"");
+        } else {
+            showTargetResult(opened);
+        }
+        active = false;
+        released = false;
+        lingerThenHide(mine);
+        if (d.learn) learnInBackground(words);
+    }
+
+    /**
+     * Words that went out as heard and are not known yet: ask the catalogue afterwards, and keep the
+     * name only if it has a title with exactly that name. One at a time; failures are silent.
+     */
+    private void learnInBackground(final String words) {
+        if (!learning.compareAndSet(false, true)) return;
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    ResultsActivity.Answer a = ResultsActivity.quickLookup(words, 4000);
+                    String name = TitleFixer.equalName(words, namesOf(a));
+                    if (name != null) {
+                        rememberTitle(name, null);
+                        Log.i(TAG, "learned a title: \"" + name + "\"");
+                    }
+                } catch (RuntimeException e) {
+                    // silent
+                } finally {
+                    learning.set(false);
+                }
+            }
+        }, "title-learn").start();
     }
 
     private void showTargetResult(Targets.Target target) {
@@ -649,30 +870,65 @@ public class VoiceService extends Service {
     }
 
     private class Listener implements RecognitionListener {
-        @Override public void onReadyForSpeech(Bundle params) { Log.i(TAG, "recogniser: ready for speech"); }
-        @Override public void onBeginningOfSpeech() { Log.i(TAG, "recogniser: speech began"); }
+        /** The recogniser this listener was made for; callbacks from any other one are ignored. */
+        SpeechRecognizer owner;
+        private boolean warned = false;
+
+        private boolean stale() {
+            if (owner == recognizer) return false;
+            if (!warned) {
+                warned = true;
+                Log.i(TAG, "ignoring a callback from a recogniser that is no longer current");
+            }
+            return true;
+        }
+
+        @Override public void onReadyForSpeech(Bundle params) { if (!stale()) Log.i(TAG, "recogniser: ready for speech"); }
+        @Override public void onBeginningOfSpeech() { if (!stale()) Log.i(TAG, "recogniser: speech began"); }
         @Override public void onRmsChanged(float rmsdB) { }
         @Override public void onBufferReceived(byte[] buffer) { }
-        @Override public void onEndOfSpeech() { Log.i(TAG, "recogniser: speech ended"); }
+        @Override public void onEndOfSpeech() { if (!stale()) Log.i(TAG, "recogniser: speech ended"); }
         @Override public void onEvent(int eventType, Bundle params) { }
 
         @Override
         public void onPartialResults(Bundle partialResults) {
+            if (stale()) return;
             ArrayList<String> p = partialResults.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
             Log.i(TAG, "recogniser: partial " + p);
         }
 
         @Override
         public void onError(int error) {
+            if (stale()) return;
             Log.w(TAG, "recogniser error " + error + " (" + errorName(error) + ")");
+            if (error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT && active && !released && !retried && pressEvent != null) {
+                // Amazon's service sometimes gives up before any sound arrives while the button is still held.
+                retried = true;
+                Log.i(TAG, "speech timeout while the button is held, listening again");
+                destroyRecognizer();
+                try {
+                    startRecognizer(pressEvent);
+                } catch (RuntimeException e) {
+                    Log.e(TAG, "could not listen again", e);
+                    endSession(true, "Voice service not available");
+                }
+                return;
+            }
             // After an error the connection may be dead; start fresh next time.
-            // Only a press still waiting gets a message: a late error from an old press stays quiet.
-            endSession(false, active ? errorMessage(error) : null);
+            // Only a press still waiting gets a message.
+            if (!active) {
+                // A late error from a press that is already done (or waiting on the catalogue): stay
+                // quiet and leave the bar and its timers alone, just start clean next time.
+                destroyRecognizer();
+                return;
+            }
+            endSession(false, errorMessage(error));
             destroyRecognizer();
         }
 
         @Override
         public void onResults(Bundle results) {
+            if (stale()) return;
             if (!active) {
                 Log.i(TAG, "result arrived with no press waiting, ignored");
                 return;

@@ -52,6 +52,7 @@ run_tests() {
         "$APP_SRC/com/metaljay/stremiovoice/QueryCleaner.java" \
         "$APP_SRC/com/metaljay/stremiovoice/Targets.java" \
         "$APP_SRC/com/metaljay/stremiovoice/ResultRanker.java" \
+        "$APP_SRC/com/metaljay/stremiovoice/TitleFixer.java" \
         "$APP_SRC/com/metaljay/stremiovoice/Versions.java" \
         "$APP_SRC/com/metaljay/stremiovoice/UpdateSchedule.java" \
         "$APP_SRC/com/metaljay/stremiovoice/SettingsModel.java" \
@@ -69,12 +70,13 @@ run_tests() {
         test/CwRowTest.java test/CwRunnerTest.java test/CwMiscTest.java test/CwArtTest.java test/CwAppsTest.java test/CwSettingsTest.java \
         tile/src/com/metaljay/voicesearchtile/DeviceSupport.java test/DeviceSupportTest.java \
         test/RedactorTest.java test/ReportBuilderTest.java \
-        test/QueryCleanerTest.java test/TargetsTest.java test/ResultRankerTest.java \
+        test/QueryCleanerTest.java test/TargetsTest.java test/ResultRankerTest.java test/TitleFixerTest.java \
         test/VersionsTest.java test/UpdateScheduleTest.java test/SettingsModelTest.java test/ReleaseNotesTest.java \
         test/PackageVerifierTest.java test/AssetPickerTest.java test/ResultChooserTest.java test/TiviMatePrewarmTest.java test/VerifyZip.java
     "$JAVA" -cp build/test-classes QueryCleanerTest
     "$JAVA" -cp build/test-classes TargetsTest
     "$JAVA" -cp build/test-classes ResultRankerTest
+    "$JAVA" -cp build/test-classes TitleFixerTest
     "$JAVA" -cp build/test-classes VersionsTest
     "$JAVA" -cp build/test-classes UpdateScheduleTest
     "$JAVA" -cp build/test-classes SettingsModelTest

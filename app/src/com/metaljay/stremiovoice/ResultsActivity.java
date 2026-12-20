@@ -298,21 +298,77 @@ public class ResultsActivity extends Activity {
         return new Callable<List<ResultRanker.Item>>() {
             @Override
             public List<ResultRanker.Item> call() throws Exception {
-                String q = URLEncoder.encode(forWords, "UTF-8").replace("+", "%20");
-                String json = new String(download(CATALOGUE + type + "/top/search=" + q + ".json"), "UTF-8");
-                JSONArray metas = new JSONObject(json).optJSONArray("metas");
-                List<ResultRanker.Item> out = new ArrayList<>();
-                if (metas == null) return out;
-                for (int i = 0; i < metas.length(); i++) {
-                    JSONObject m = metas.optJSONObject(i);
-                    if (m == null) continue;
-                    out.add(new ResultRanker.Item(
-                            m.optString("id", ""), type, m.optString("name", ""),
-                            m.optString("releaseInfo", ""), m.optString("poster", ""), i));
-                }
-                return out;
+                return fetchList(type, forWords);
             }
         };
+    }
+
+    /** One catalogue list ("movie" or "series") for the words, parsed. Shared with the voice service's title check. */
+    static List<ResultRanker.Item> fetchList(String type, String forWords) throws Exception {
+        String q = URLEncoder.encode(forWords, "UTF-8").replace("+", "%20");
+        String json = new String(download(CATALOGUE + type + "/top/search=" + q + ".json"), "UTF-8");
+        JSONArray metas = new JSONObject(json).optJSONArray("metas");
+        List<ResultRanker.Item> out = new ArrayList<>();
+        if (metas == null) return out;
+        for (int i = 0; i < metas.length(); i++) {
+            JSONObject m = metas.optJSONObject(i);
+            if (m == null) continue;
+            out.add(new ResultRanker.Item(
+                    m.optString("id", ""), type, m.optString("name", ""),
+                    m.optString("releaseInfo", ""), m.optString("poster", ""), i));
+        }
+        return out;
+    }
+
+    /** The two lists a quick catalogue check gets; a list that failed or came too late is null. */
+    static final class Answer {
+        List<ResultRanker.Item> films;
+        List<ResultRanker.Item> shows;
+    }
+
+    private static ExecutorService lookupPool;
+
+    private static synchronized ExecutorService lookupPool() {
+        if (lookupPool == null) {
+            lookupPool = Executors.newCachedThreadPool(new java.util.concurrent.ThreadFactory() {
+                @Override
+                public Thread newThread(Runnable r) {
+                    Thread t = new Thread(r, "catalogue-check");
+                    t.setDaemon(true);
+                    return t;
+                }
+            });
+        }
+        return lookupPool;
+    }
+
+    /**
+     * Asks the catalogue for films and series in parallel, waiting at most budgetMs in all. Blocks, so
+     * never call it on the main thread. Never throws; what did not arrive in time is null.
+     */
+    static Answer quickLookup(final String forWords, long budgetMs) {
+        Answer a = new Answer();
+        long end = System.currentTimeMillis() + budgetMs;
+        Future<List<ResultRanker.Item>> films = lookupPool().submit(new Callable<List<ResultRanker.Item>>() {
+            @Override public List<ResultRanker.Item> call() throws Exception { return fetchList("movie", forWords); }
+        });
+        Future<List<ResultRanker.Item>> shows = lookupPool().submit(new Callable<List<ResultRanker.Item>>() {
+            @Override public List<ResultRanker.Item> call() throws Exception { return fetchList("series", forWords); }
+        });
+        a.films = await(films, end);
+        a.shows = await(shows, end);
+        if (a.films == null) films.cancel(true);
+        if (a.shows == null) shows.cancel(true);
+        return a;
+    }
+
+    private static List<ResultRanker.Item> await(Future<List<ResultRanker.Item>> f, long end) {
+        try {
+            return f.get(Math.max(1, end - System.currentTimeMillis()), TimeUnit.MILLISECONDS);
+        } catch (Exception e) {
+            Log.w(VoiceService.TAG, "catalogue check: no answer (" + e.getClass().getSimpleName() + ")");
+            return null;
+        }
     }
 
     private void loadPoster(final String url, final ImageView into) {

@@ -42,6 +42,13 @@ public class QueryCleanerTest {
         System.out.println((ok ? "PASS " : "FAIL ") + "Alexa request? \"" + spoken + "\" -> " + actual);
     }
 
+    private static void msg(String label, long heldMs, String expected) {
+        String actual = QueryCleaner.notCaughtMessage(heldMs);
+        boolean ok = expected.equals(actual);
+        if (!ok) failures++;
+        System.out.println((ok ? "PASS " : "FAIL ") + "not-caught message, " + label + " -> \"" + actual + "\"");
+    }
+
     public static void main(String[] args) {
         // The cases from the brief.
         check("play Peppa Pig", "peppa pig");
@@ -158,6 +165,16 @@ public class QueryCleanerTest {
         alexa("alexandra", false);
         alexa("", false);
         alexa(null, false);
+
+        // The message when nothing was heard: a hint if the button was let go too soon
+        for (long held : new long[] {0, 400, 1000, 1499}) {
+            msg("held " + held + " ms", held, QueryCleaner.MSG_HOLD);
+        }
+        for (long held : new long[] {1500, 1501, 4000}) {
+            msg("held " + held + " ms", held, QueryCleaner.MSG_NOT_CAUGHT);
+        }
+        msg("held time unknown (negative)", -1, QueryCleaner.MSG_NOT_CAUGHT);
+        msg("hint wording", 100, "Hold the button while you speak");
 
         if (failures > 0) {
             System.out.println(failures + " test(s) FAILED");

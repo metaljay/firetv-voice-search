@@ -34,7 +34,19 @@ public final class QueryCleaner {
         "voice settings", "voice setting",
     };
 
+    /** Shown when nothing usable was heard. */
+    public static final String MSG_NOT_CAUGHT = "Didn't catch that. Try again";
+    /** Shown instead when the button was let go too soon to have said anything. */
+    public static final String MSG_HOLD = "Hold the button while you speak";
+    /** A press shorter than this, with nothing heard, is most likely a tap rather than a hold. */
+    public static final long SHORT_PRESS_MS = 1500;
+
     private QueryCleaner() {}
+
+    /** What the bar says when nothing was heard: a hint to hold the button if it was held for less than 1.5 s. */
+    public static String notCaughtMessage(long heldMs) {
+        return heldMs >= 0 && heldMs < SHORT_PRESS_MS ? MSG_HOLD : MSG_NOT_CAUGHT;
+    }
 
     /**
      * True if the spoken words ended in "channel" (so the TiviMate trim drops a word): the
