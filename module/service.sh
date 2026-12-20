@@ -939,9 +939,17 @@ CW_FP=""           # fingerprint of the history at the last look (which episode 
 CW_FP_NEW=""       # a different fingerprint seen, waiting for its turn (title runs come at most once a minute)
 CW_POS_MOVED=0     # 1: only a position moved since the last run
 CW_LAST_TITLE=-60  # the tick of the last "title" run
+CW_LAST_WIPE=-60   # the tick of the last "wipe" run (at most one a minute)
+CW_EV_WIPE=/data/adb/stremio_voice_cw_wipe       # exists: Amazon threw our row away (written by the event reader; root's own folder, like the keyboard's)
+CW_EV_LEFT=/data/adb/stremio_voice_cw_left       # exists: the home screen went behind another app
+CW_EV_LCPID=/data/adb/stremio_voice_cw_lc.pid    # the event reader's logcat, so it can be stopped
+CW_READER=""       # pid of the event reader (the loop reading logcat); empty when none
+CW_EV_NEXT=0       # the earliest tick at which the event reader may be started again
+CW_EV_IGNORE=0     # events before this tick are dropped (logcat replays its last matching line when the reader starts)
+CW_EV_SAID=0       # 1: "event watcher couldn't start" has been logged
 
 # Marks the row as due. The reason decides how soon to look at the home screen again.
-# Reasons: boot, sleep, wake, remove, switch, minute, title, refresh, art, stamp.
+# Reasons: boot, sleep, wake, remove, switch, minute, title, refresh, art, stamp, wipe, left.
 cw_due() {
     # The last run found Amazon's row missing and is still retrying (or is watching Amazon's files): a
     # new title or a moved position is no reason to start over. The retry, or the watch, reads all the
@@ -949,7 +957,7 @@ cw_due() {
     # restarted the count each time and the helper ran every ~35 seconds for 18 minutes.) Sleep, wake,
     # switch, remove and the rest still start the count afresh.
     if [ "$CW_LAST" = waiting ]; then
-        case "$1" in title|minute) return 0 ;; esac
+        case "$1" in title|minute|wipe) return 0 ;; esac
     fi
     [ "$1" = stamp ] || CW_WATCH=0   # anything but a change of Amazon's files starts the count for a missing row afresh
     CW_DUE=1
@@ -1122,9 +1130,22 @@ cw_maybe_run() {
         _cw_all=$(CLASSPATH="$CW_DEX" nice -n 10 app_process /system/bin com.metaljay.cw.Main run 2>&1)
     fi
     _cw_rc=$?
+    # Our own signal makes Amazon log the same "removing the row" line a wipe does, a second or two before
+    # the run ends: what the event reader caught during the run is our own echo, not news.
+    rm -f "$CW_EV_WIPE" "$CW_EV_LEFT"
     _cw_out=$(echo "$_cw_all" | tail -n 1)
     # Killed by the limit: 137 (KILL) or 124/143. Counts as a failure, so it is retried a few times only.
     case "$_cw_rc" in 124|137|143) _cw_out="cw: state=error reason=timed out after $CW_LIMIT s" ;; esac
+    # Only a "cw: state=..." line the helper wrote itself is an answer. Nothing at all, or something else (a
+    # crash, a class that wouldn't load), is a failure, so it is retried a few times and then left to the
+    # 30-minute check instead of being taken for success.
+    case "$_cw_out" in
+        "cw: state=on"*|"cw: state=off"*|"cw: state=paused"*|"cw: state=held"*|"cw: state=waiting"*|"cw: state=error"*) ;;
+        *)
+            _cw_raw=$(echo "$_cw_out" | cut -c1-80 | tr -d '=')
+            _cw_out="cw: state=error reason=no usable answer from the helper (${_cw_raw:-nothing})"
+            ;;
+    esac
     cw_own
     say "$_cw_out [$CW_REASON]"
     CW_LAST_RUN=$CW_TICK
@@ -1168,6 +1189,7 @@ cw_maybe_run() {
             fi
             ;;
         *)
+            # state=on, off or paused (anything else was made an error above); "paused" stops here too, nothing to retry
             CW_LAST=ok
             CW_WATCH=0
             CW_DUE=0
@@ -1200,10 +1222,111 @@ cw_watch_check() {
     [ "$(cw_cache_stamp)" != "$CW_STAMP" ] && cw_due stamp
 }
 
+# What one line from the event reader's logcat is: wipe (Amazon removed the objects tagged cw/home from its
+# cache), left (the home screen app was paused: something else came to the front) or nothing. The answer is
+# left in CW_EV_KIND. The tag list can hold several tags; only the exact element cw/home counts (not cw/prime_video).
+cw_event_of() {
+    CW_EV_KIND=""
+    case "$1" in
+        *MediaBrowseCacheContext*"Removing all objects with tags: ["*)
+            case "$1" in
+                *"[cw/home]"*|*"[cw/home,"*|*" cw/home,"*|*" cw/home]"*|*",cw/home,"*|*",cw/home]"*) CW_EV_KIND=wipe ;;
+            esac ;;
+        *wm_pause_activity*"com.amazon.tv.launcher/"*) CW_EV_KIND=left ;;
+    esac
+}
+
+# What the event reader does with each line: one small file per kind of event.
+cw_reader_loop() {
+    while IFS= read -r _cr_l; do
+        cw_event_of "$_cr_l"
+        case "$CW_EV_KIND" in
+            wipe) : > "$CW_EV_WIPE" ;;
+            left) : > "$CW_EV_LEFT" ;;
+        esac
+    done
+}
+
+# Is this process our event reader's logcat? (Only checked where /proc can tell, so a stale pid number that
+# something else has since taken is never killed.)
+cw_is_logcat() {
+    [ -r "/proc/$1/cmdline" ] || return 0
+    grep -q 'MediaBrowseCacheContext' "/proc/$1/cmdline" 2>/dev/null   # our event reader's own logcat, never any other
+}
+
+# Starts the event reader: one logcat for both buffers, from now on (-T 1), with only the two tags it needs.
+# Never clears the system log.
+cw_reader_start() {
+    command -v logcat >/dev/null 2>&1 || return 1
+    rm -f "$CW_EV_WIPE" "$CW_EV_LEFT" "$CW_EV_LCPID"
+    { logcat -v time -b main,events -T 1 -s MediaBrowseCacheContext:I wm_pause_activity:I 2>/dev/null & echo $! > "$CW_EV_LCPID"; wait; } | cw_reader_loop &
+    CW_READER=$!
+    return 0
+}
+
+# Stops the event reader and forgets what it wrote.
+cw_reader_stop() {
+    _cs_p=""
+    [ -f "$CW_EV_LCPID" ] && read -r _cs_p < "$CW_EV_LCPID"
+    case "$_cs_p" in
+        ""|*[!0-9]*) ;;
+        *) cw_is_logcat "$_cs_p" && kill "$_cs_p" 2>/dev/null ;;
+    esac
+    [ -n "$CW_READER" ] && kill "$CW_READER" 2>/dev/null
+    CW_READER=""
+    rm -f "$CW_EV_LCPID" "$CW_EV_WIPE" "$CW_EV_LEFT"
+}
+
+# Every second: keeps the event reader going while Continue Watching is on, then turns what it caught into runs.
+#  - wipe: Amazon threw our row away. A run in 5 seconds (its own removal is done by then), at most one a minute.
+#    Ignored while the row is known to be missing (the back-off must hold), and for 3 seconds after our own run
+#    (a late echo of our own signal).
+#  - left: the home screen went behind another app. If Amazon's files have changed since our last run, a run in
+#    15 seconds (not at once: the app that is opening needs the stick's memory first). A run that is already due
+#    stays as it is; if the home screen is showing, the hold logic runs it.
+cw_events_tick() {
+    if [ "$PV_MASTER" = 0 ] || [ ! -f "$CW_DEX" ]; then
+        if [ -n "$CW_READER" ] || [ -e "$CW_EV_WIPE" ] || [ -e "$CW_EV_LEFT" ]; then cw_reader_stop; fi
+        return 0
+    fi
+    # The reader has died (kill -0 is the shell's own): clean up after it, try again in 10 seconds.
+    if [ -n "$CW_READER" ] && ! kill -0 "$CW_READER" 2>/dev/null; then
+        cw_reader_stop
+        CW_EV_NEXT=$((CW_TICK + 10))
+        say "cw: event watcher stopped"
+    fi
+    if [ -z "$CW_READER" ] && [ "$CW_TICK" -ge "$CW_EV_NEXT" ]; then
+        if cw_reader_start; then
+            CW_EV_IGNORE=$((CW_TICK + 2))
+        else
+            CW_EV_NEXT=$((CW_TICK + 30))
+            [ "$CW_EV_SAID" = 1 ] || { CW_EV_SAID=1; say "cw: event watcher couldn't start (no logcat), cards are put back by the timers only"; }
+        fi
+    fi
+    [ -e "$CW_EV_WIPE" ] || [ -e "$CW_EV_LEFT" ] || return 0
+    if [ "$CW_TICK" -lt "$CW_EV_IGNORE" ]; then rm -f "$CW_EV_WIPE" "$CW_EV_LEFT"; return 0; fi
+    if [ -e "$CW_EV_WIPE" ]; then
+        rm -f "$CW_EV_WIPE"
+        if [ "$CW_LAST" != waiting ] && [ $((CW_TICK - CW_LAST_WIPE)) -ge 60 ] && [ $((CW_TICK - CW_LAST_RUN)) -ge 3 ]; then
+            CW_LAST_WIPE=$CW_TICK
+            cw_due wipe
+            CW_NEXT=$((CW_TICK + 5))
+        fi
+    fi
+    if [ -e "$CW_EV_LEFT" ]; then
+        rm -f "$CW_EV_LEFT"
+        if [ "$CW_DUE" != 1 ] && [ "$(cw_cache_stamp)" != "$CW_STAMP" ]; then
+            cw_due left
+            CW_NEXT=$((CW_TICK + 15))
+        fi
+    fi
+}
+
 # Called once a second.
 cw_tick() {
     CW_TICK=$((CW_TICK + 1))
     [ -f "$UPD/cw_request" ] && cw_take_request
+    cw_events_tick
     [ $((CW_TICK % 15)) -eq 0 ] && cw_history_check
     [ $((CW_TICK % 60)) -eq 0 ] && cw_watch_check
     [ $((CW_TICK % 1800)) -eq 0 ] && cw_refresh_check
@@ -1249,8 +1372,9 @@ cw_due boot
 
 # The keyboard watcher (a logcat reader) never outlives this script. One left by an earlier run is stopped now.
 kb_reader_stop
-trap kb_reader_stop EXIT
-trap 'kb_reader_stop; exit 0' TERM INT HUP
+cw_reader_stop
+trap 'kb_reader_stop; cw_reader_stop' EXIT
+trap 'kb_reader_stop; cw_reader_stop; exit 0' TERM INT HUP
 alive_run=0   # checks in a row that the app was running
 dead=0        # checks that found it not running (trial only)
 ticks=0       # checks since the trial began

@@ -16,7 +16,7 @@ check() { # label expected actual
 extract() { awk -v name="$1" '$0 ~ "^" name "\\(\\) \\{" {p=1} p {print} p && /^\}/ {exit}' "$SERVICE"; }
 
 TMP=$(mktemp -d)
-trap 'rm -rf "$TMP"' EXIT
+trap 'kill $FAKES 2>/dev/null; rm -rf "$TMP"' EXIT
 UPD="$TMP/upd"; CWDIR="$TMP/cw"; CW_DEX="$TMP/cw.dex"
 mkdir -p "$UPD"
 : > "$CW_DEX"
@@ -31,7 +31,8 @@ DUMPF="$TMP/dumpsys"; : > "$DUMPF"
 dumpsys() { echo "$1" >> "$DUMPF"; case "$1" in power) echo "  $POWER" ;; activity) echo "  $TOP" ;; esac; }
 dumps() { wc -l < "$DUMPF" | tr -d " "; }
 RUNSF="$TMP/runs"; : > "$RUNSF"; OUT="cw: state=on cards=3 wrote=1 wall=900ms cpu=500ms peak=40000kB"
-app_process() { echo x >> "$RUNSF"; echo "$OUT"; }
+ECHO=0   # 1: the run's own signal is logged during the run (the event reader writes its files while the helper is still going)
+app_process() { echo x >> "$RUNSF"; [ "$ECHO" = 1 ] && { : > "$CW_EV_WIPE"; : > "$CW_EV_LEFT"; }; echo "$OUT"; }
 nice() { shift 2; "$@"; }   # the real one lowers the priority; here it just runs the command
 runs() { wc -l < "$RUNSF" | tr -d " "; }
 chown() { :; }; chcon() { :; }; chmod() { :; }
@@ -56,6 +57,16 @@ eval "$(extract cw_own)"
 eval "$(extract cw_cache_stamp)"; eval "$(extract cw_refresh_check)"; eval "$(extract cw_watch_check)"
 eval "$(extract cw_maybe_run)"
 eval "$(extract cw_tick)"
+eval "$(extract cw_event_of)"; eval "$(extract cw_reader_loop)"; eval "$(extract cw_is_logcat)"; eval "$(extract cw_reader_stop)"; eval "$(extract cw_events_tick)"
+cw_reader_start_real=$(extract cw_reader_start)
+for f in cw_event_of cw_reader_loop cw_is_logcat cw_reader_start cw_reader_stop cw_events_tick; do
+    [ -n "$(extract $f)" ] || { echo "FAIL could not find $f in service.sh"; exit 1; }
+done
+# The event reader's files, and a stand-in for the reader itself (any live process will do for the "is it alive" check)
+CW_EV_WIPE="$TMP/ev_wipe"; CW_EV_LEFT="$TMP/ev_left"; CW_EV_LCPID="$TMP/ev_lc.pid"; CW_READER=""; CW_EV_NEXT=0; CW_EV_IGNORE=0; CW_EV_SAID=0; CW_LAST_WIPE=-60
+STARTS=0
+FAKES=""
+cw_reader_start() { STARTS=$((STARTS + 1)); sleep 300 >/dev/null 2>&1 & CW_READER=$!; FAKES="$FAKES $!"; return 0; }
 for f in cw_due cw_take_request cw_history_changed cw_fingerprint cw_history_check cw_read_screen cw_home_showing cw_own cw_cache_stamp cw_refresh_check cw_watch_check cw_maybe_run cw_tick; do
     [ -n "$(extract $f)" ] || { echo "FAIL could not find $f in service.sh"; exit 1; }
 done
@@ -607,5 +618,137 @@ rm -f "$CW_STREMIO"; rm -f "$HM"; cw_history_changed; check "history: no history
 PREFS="$TMP/voice_search.xml"; PREFS_MARK="$TMP/prefs.mark"; PV_AGAIN=0
 echo '<string name="cw_mode">b</string>' > "$PREFS"; rm -f "$PREFS_MARK"
 prefs_refresh; check "prefs: read with no marker yet, marker made" "b yes" "$PV_MODE $([ -e "$PREFS_MARK" ] && echo yes || echo no)"
+
+
+# --- the event reader: what a log line means
+cw_kind() { cw_event_of "$1"; echo "${CW_EV_KIND:-none}"; }
+M="12-20 19:54:22.955 I/MediaBrowseCacheContext(23885):"
+check "event: Amazon's own wipe line" wipe "$(cw_kind "$M Removing all objects with tags: [cw/home] from the cache.")"
+check "event: several tags, cw/home in the middle" wipe "$(cw_kind "$M Removing all objects with tags: [amzn1.p11cat.merged-video.6966..., cw/prime_video, cw/home, viewingOptions] from the cache.")"
+check "event: cw/home last in the list" wipe "$(cw_kind "$M Removing all objects with tags: [cw/prime_video, cw/home] from the cache.")"
+check "event: cw/home first in the list" wipe "$(cw_kind "$M Removing all objects with tags: [cw/home, viewingOptions] from the cache.")"
+check "event: cw/prime_video alone is not a wipe" none "$(cw_kind "$M Removing all objects with tags: [cw/prime_video] from the cache.")"
+check "event: a tag that only starts with cw/home is not a wipe" none "$(cw_kind "$M Removing all objects with tags: [cw/home_x, cw/other] from the cache.")"
+check "event: another line from the same tag is not a wipe" none "$(cw_kind "12-20 19:54:22.916 I/CacheBustingSynchronousReceiver(23885): Received a cache busting notification synchronously")"
+check "event: a line about other cache objects is not a wipe" none "$(cw_kind "$M Inserting objects with tags: [cw/home] into the cache.")"
+check "event: the home screen app pausing is left" left "$(cw_kind "12-20 19:41:41.161 I/wm_pause_activity(  641): [0,7978036,com.amazon.tv.launcher/.ui.HomeActivity_vNext,userLeaving=true]")"
+check "event: another app pausing is not left" none "$(cw_kind "12-20 19:41:41.161 I/wm_pause_activity(  641): [0,7978036,com.stremio.one/.MainActivity,userLeaving=true]")"
+check "event: an empty line is nothing" none "$(cw_kind "")"
+rm -f "$CW_EV_WIPE" "$CW_EV_LEFT"
+printf '%s\n' "$M Removing all objects with tags: [cw/prime_video] from the cache." | cw_reader_loop
+check "reader loop: a prime_video-only line writes nothing" "no no" "$([ -e "$CW_EV_WIPE" ] && echo yes || echo no) $([ -e "$CW_EV_LEFT" ] && echo yes || echo no)"
+printf '%s\n' "$M Removing all objects with tags: [amzn1.x, cw/prime_video, cw/home, viewingOptions] from the cache." | cw_reader_loop
+check "reader loop: a multi-tag wipe line is recorded as a wipe" "yes no" "$([ -e "$CW_EV_WIPE" ] && echo yes || echo no) $([ -e "$CW_EV_LEFT" ] && echo yes || echo no)"
+printf '%s\n' "12-20 19:41:41.161 I/wm_pause_activity(  641): [0,1,com.amazon.tv.launcher/.ui.HomeActivity_vNext,userLeaving=true]" | cw_reader_loop
+check "reader loop: the launcher pausing is recorded as left" "yes yes" "$([ -e "$CW_EV_WIPE" ] && echo yes || echo no) $([ -e "$CW_EV_LEFT" ] && echo yes || echo no)"
+rm -f "$CW_EV_WIPE" "$CW_EV_LEFT"
+printf '%s\n' "12-20 19:41:41.161 I/wm_pause_activity(  641): [0,1,com.stremio.one/.MainActivity,userLeaving=true]" | cw_reader_loop
+check "reader loop: another app pausing records nothing" "no no" "$([ -e "$CW_EV_WIPE" ] && echo yes || echo no) $([ -e "$CW_EV_LEFT" ] && echo yes || echo no)"
+
+# --- the event reader: the cleanup can only find its own logcat
+mkdir -p "$TMP/proc/11" "$TMP/proc/12" "$TMP/proc/13"
+printf 'logcat\0-v\0time\0-b\0main,events\0-T\0001\0-s\0MediaBrowseCacheContext:I\0wm_pause_activity:I\0' > "$TMP/proc/11/cmdline"
+printf 'logcat\0-v\0time\0-s\0IME-FireTVIME:I\0-T\0001\0' > "$TMP/proc/12/cmdline"
+printf 'logcat\0-b\0all\0' > "$TMP/proc/13/cmdline"
+cw_is_logcat_t() { extract cw_is_logcat | sed "s|/proc/|$TMP/proc/|g"; }
+kb_is_logcat_t() { extract kb_is_logcat | sed "s|/proc/|$TMP/proc/|g"; }
+eval "$(cw_is_logcat_t)"; eval "$(kb_is_logcat_t)"
+check "cleanup: the event reader's logcat is matched by the event reader" yes "$(cw_is_logcat 11 && echo yes || echo no)"
+check "cleanup: the keyboard reader's logcat is not matched by the event reader" no "$(cw_is_logcat 12 && echo yes || echo no)"
+check "cleanup: some other logcat is not matched by the event reader" no "$(cw_is_logcat 13 && echo yes || echo no)"
+check "cleanup: the event reader's logcat is not matched by the keyboard's check" no "$(kb_is_logcat 11 && echo yes || echo no)"
+check "cleanup: the keyboard's own logcat still is" yes "$(kb_is_logcat 12 && echo yes || echo no)"
+check "reader: the logcat line is the tested form, and never clears or resizes a buffer" "1 0" "$(printf '%s\n' "$cw_reader_start_real" | grep -c 'logcat -v time -b main,events -T 1 -s MediaBrowseCacheContext:I wm_pause_activity:I') $(printf '%s\n' "$cw_reader_start_real" | grep -c -e 'logcat -c' -e ' -G ' -e ' -c ')"
+
+# --- the event reader: kept going while Continue Watching is on, stopped when it is off
+evreset() { rm -f "$CW_EV_WIPE" "$CW_EV_LEFT"; CW_TICK=1000; CW_DUE=0; CW_REASON=""; CW_NEXT=0; CW_LAST=ok; CW_LAST_WIPE=-60; CW_LAST_RUN=0; CW_EV_IGNORE=0; CW_STAMP=a; CACHE=a; CW_WATCH=0; CW_TRIES=0; CW_HELD=0; ECHO=0; rm -f "$UPD/screen"; }
+evreset; PV_MASTER=1
+[ -n "$CW_READER" ] && kill "$CW_READER" 2>/dev/null; CW_READER=""; STARTS=0
+cw_events_tick
+check "reader: started when Continue Watching is on" "1 yes" "$STARTS $([ -n "$CW_READER" ] && kill -0 "$CW_READER" 2>/dev/null && echo yes)"
+cw_events_tick
+check "reader: not started twice" 1 "$STARTS"
+_rd=$CW_READER; kill "$_rd" 2>/dev/null; sleep 1
+CW_EV_NEXT=0; : > "$LOG"; cw_events_tick
+check "reader: a dead one is noted and not restarted for 10 s" "1 1" "$STARTS $(grep -c 'event watcher stopped' "$LOG")" 
+: > "$CW_EV_WIPE"
+CW_TICK=$((CW_TICK + 10)); cw_events_tick
+check "reader: a dead one is restarted after 10 s" 2 "$STARTS"
+check "reader: events seen in the first 2 s are dropped (logcat replays its last line)" "no 0" "$([ -e "$CW_EV_WIPE" ] && echo yes || echo no) $CW_DUE"
+_rd=$CW_READER; : > "$CW_EV_WIPE"; : > "$CW_EV_LEFT"
+PV_MASTER=0; cw_events_tick
+check "reader: Continue Watching off stops it and removes its files" "gone no no" "$(kill -0 "$_rd" 2>/dev/null && echo alive || echo gone) $([ -e "$CW_EV_WIPE" ] && echo yes || echo no) $([ -e "$CW_EV_LEFT" ] && echo yes || echo no)"
+check "reader: ... and its pid is forgotten" "" "$CW_READER"
+PV_MASTER=1; CW_DEX="$TMP/missing.dex"; STARTS=0; cw_events_tick
+check "reader: no cw.dex, no reader" 0 "$STARTS"
+CW_DEX="$TMP/cw.dex"; cw_events_tick
+check "reader: cw.dex present again, reader again" 1 "$STARTS"
+
+# --- a wipe
+evreset; CW_EV_IGNORE=0; : > "$CW_EV_WIPE"
+cw_events_tick
+check "wipe: a run is due, reason wipe, about 5 s later" "1 wipe 5" "$CW_DUE $CW_REASON $((CW_NEXT - CW_TICK))"
+check "wipe: the event is used up" no "$([ -e "$CW_EV_WIPE" ] && echo yes || echo no)"
+CW_TICK=$((CW_TICK + 20)); CW_DUE=0; : > "$CW_EV_WIPE"; cw_events_tick
+check "wipe: a second one within 60 s makes no run" 0 "$CW_DUE"
+CW_TICK=$((CW_TICK + 41)); : > "$CW_EV_WIPE"; cw_events_tick
+check "wipe: one 60 s after the first does" "1 wipe" "$CW_DUE $CW_REASON"
+evreset; CW_LAST=waiting; : > "$CW_EV_WIPE"; cw_events_tick
+check "wipe: ignored while the row is known to be missing" "0 no" "$CW_DUE $([ -e "$CW_EV_WIPE" ] && echo yes || echo no)"
+evreset; CW_LAST_RUN=$((CW_TICK - 1)); : > "$CW_EV_WIPE"; cw_events_tick
+check "wipe: a late echo of our own run (within 3 s) is not a wipe" 0 "$CW_DUE"
+evreset; CW_DUE=1; CW_REASON=sleep; CW_TRIES=2; CW_WATCH=1; : > "$CW_EV_WIPE"; cw_events_tick
+check "wipe: a new run starts the retry count afresh" "wipe 0 0" "$CW_REASON $CW_TRIES $CW_WATCH"
+# end to end: the wipe runs the helper about 5 s on, with another app in front
+evreset; TOP="mResumedActivity: ActivityRecord{1 u0 com.stremio.one/.MainActivity t2}"; : > "$RUNSF"; OUT="cw: state=on cards=3 wrote=1"
+: > "$CW_EV_WIPE"; CW_EV_IGNORE=0; PV_MASTER=1
+cw_tick; _r0=$(runs)
+CW_TICK=$((CW_TICK + 3)); cw_tick; _r1=$(runs)
+CW_TICK=$((CW_TICK + 3)); cw_tick; _r2=$(runs)
+check "wipe: nothing at once, nothing after 4 s, the run after 5 s" "0 0 1" "$_r0 $_r1 $_r2"
+TOP="mResumedActivity: ActivityRecord{1 u0 com.amazon.tv.launcher/.ui.HomeActivity_vNext t1}"
+
+# --- the home screen leaving the front
+evreset; : > "$CW_EV_LEFT"; CACHE=b; cw_events_tick
+check "left: Amazon's files changed since our last run: a run in 15 s" "1 left 15" "$CW_DUE $CW_REASON $((CW_NEXT - CW_TICK))"
+evreset; : > "$CW_EV_LEFT"; CACHE=a; cw_events_tick
+check "left: files unchanged: nothing" "0 no" "$CW_DUE $([ -e "$CW_EV_LEFT" ] && echo yes || echo no)"
+evreset; CW_DUE=1; CW_REASON=title; CW_NEXT=$((CW_TICK + 30)); CW_HELD=$((CW_TICK - 5)); : > "$CW_EV_LEFT"; CACHE=b; cw_events_tick
+check "left: a run already due (and held) is left as it is" "title $((CW_TICK + 30)) $((CW_TICK - 5))" "$CW_REASON $CW_NEXT $CW_HELD"
+evreset; : > "$RUNSF"; TOP="mResumedActivity: ActivityRecord{1 u0 com.stremio.one/.MainActivity t2}"; : > "$CW_EV_LEFT"; CACHE=b; OUT="cw: state=on cards=3 wrote=1"
+cw_tick; CW_TICK=$((CW_TICK + 13)); cw_tick; _r1=$(runs); cw_tick; _r2=$(runs)
+check "left: end to end, the run comes after 15 s, not before" "0 1" "$_r1 $_r2"
+TOP="mResumedActivity: ActivityRecord{1 u0 com.amazon.tv.launcher/.ui.HomeActivity_vNext t1}"
+
+# --- our own signal's echo
+evreset; TOP="mResumedActivity: ActivityRecord{1 u0 com.stremio.one/.MainActivity t2}"; : > "$RUNSF"; OUT="cw: state=on cards=3 wrote=1"
+ECHO=1; cw_due sleep; CW_NEXT=0; cw_maybe_run
+check "echo: events recorded during a helper run are thrown away after it" "1 no no" "$(runs) $([ -e "$CW_EV_WIPE" ] && echo yes || echo no) $([ -e "$CW_EV_LEFT" ] && echo yes || echo no)"
+cw_events_tick
+check "echo: so nothing is due afterwards (no loop)" 0 "$CW_DUE"
+ECHO=0
+
+# --- unknown output is not success
+evrun() { evreset; TOP="mResumedActivity: ActivityRecord{1 u0 com.stremio.one/.MainActivity t2}"; : > "$RUNSF"; : > "$LOG"; cw_due sleep; CW_NEXT=0; cw_maybe_run; }
+OUT=""; evrun
+check "output: nothing at all is an error, retried" "error 1 1" "$CW_LAST $CW_DUE $CW_TRIES"
+check "output: ... and logged as one" "cw: state=error reason=no usable answer from the helper (nothing) [sleep]" "$(tail -n 1 "$LOG")"
+OUT="Exception in thread main java.lang.NoClassDefFoundError: com/metaljay/cw/Runner"; evrun
+check "output: a crash line is an error" "error 1" "$CW_LAST $CW_DUE"
+check "output: ... and the log says what it saw (no '=' kept, 80 characters at most)" "cw: state=error reason=no usable answer from the helper (Exception in thread main java.lang.NoClassDefFoundError: com/metaljay/cw/Runner) [sleep]" "$(tail -n 1 "$LOG")"
+OUT="cw: unknown command"; evrun
+check "output: 'cw: unknown command' is an error" "error" "$CW_LAST"
+OUT="cw: state=on cards=3 wrote=1"; evrun
+check "output: state=on is ok" "ok 0" "$CW_LAST $CW_DUE"
+OUT="cw: state=off cards=0 wrote=0"; evrun
+check "output: state=off is ok" "ok 0" "$CW_LAST $CW_DUE"
+OUT="cw: state=paused cards=0 wrote=0 reason=the saved-card table changed"; evrun
+check "output: state=paused is ok, nothing to retry" "ok 0" "$CW_LAST $CW_DUE"
+OUT="garbage"; evreset; TOP="mResumedActivity: ActivityRecord{1 u0 com.stremio.one/.MainActivity t2}"; : > "$RUNSF"; cw_due sleep
+n=0; while [ "$CW_DUE" = 1 ] && [ "$n" -lt 40 ]; do CW_TICK=$((CW_NEXT > CW_TICK ? CW_NEXT - 1 : CW_TICK)); cw_tick; n=$((n + 1)); done
+check "output: garbage is retried four times, then left to the 30-minute check" "4 error" "$(runs) $CW_LAST"
+TOP="mResumedActivity: ActivityRecord{1 u0 com.amazon.tv.launcher/.ui.HomeActivity_vNext t1}"
+OUT="cw: state=on cards=3 wrote=1 wall=900ms cpu=500ms peak=40000kB"
+kill $CW_READER 2>/dev/null; PV_MASTER=""
 
 [ "$fail" = 0 ] && echo "All Continue Watching script cases pass." || { echo "$fail Continue Watching script case(s) FAILED."; exit 1; }
