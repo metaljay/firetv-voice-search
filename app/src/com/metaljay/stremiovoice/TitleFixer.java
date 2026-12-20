@@ -127,13 +127,18 @@ public final class TitleFixer {
         }
     }
 
-    /** REAL: a name equals the words or starts with them and a space. NOT_REAL: both lists answered and none does. */
+    /**
+     * REAL: a name equals the words, starts with them and a space, or holds every one of the words
+     * ("paw patrol movie" is real next to "PAW Patrol: The Movie"; without this it would be cut back
+     * to a known "PAW Patrol" and lose the word that mattered). NOT_REAL: both lists answered and none does.
+     */
     public static Verdict verdict(String words, List<String> names, boolean complete) {
         String w = normalise(words);
         if (!w.isEmpty() && names != null) {
+            Set<String> heard = wordSet(w);
             for (String n : names) {
                 String k = normalise(n);
-                if (k.equals(w) || k.startsWith(w + " ")) return Verdict.REAL;
+                if (k.equals(w) || k.startsWith(w + " ") || wordSet(k).containsAll(heard)) return Verdict.REAL;
             }
         }
         return complete && names != null ? Verdict.NOT_REAL : Verdict.UNKNOWN;

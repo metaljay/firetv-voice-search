@@ -123,6 +123,14 @@ public class TitleFixerTest {
                 Arrays.asList("Frozen Fever", "Frozen"), true);
         is("frozen fever: real", "search:frozen fever", show(c));
 
+        c = TitleFixer.resolve("paw patrol movie", new Known("PAW Patrol"), "contains",
+                Arrays.asList("PAW Patrol", "PAW Patrol: The Movie"), true);
+        is("paw patrol movie: a name holds every heard word, searched as heard", "search:paw patrol movie", show(c));
+        is("... not a correction", false, c.corrected);
+        c = TitleFixer.resolve("what do you mean spongebob squarepants", new Known("SpongeBob SquarePants"), "contains",
+                Arrays.asList("SpongeBob SquarePants", "The SpongeBob SquarePants Movie"), true);
+        is("stray words in front: no name holds them all, the known title is searched", "search:SpongeBob SquarePants", show(c));
+
         c = TitleFixer.resolve("grandpa squarepants", new Known("SpongeBob SquarePants"), "shared words",
                 Arrays.asList("Grandpa in My Pocket", "Grandpa's Great Escape"), true);
         is("no such name: the known title is searched", "search:SpongeBob SquarePants", show(c));

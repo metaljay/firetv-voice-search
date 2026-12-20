@@ -1133,7 +1133,10 @@ cw_maybe_run() {
     # Our own signal makes Amazon log the same "removing the row" line a wipe does, a second or two before
     # the run ends: what the event reader caught during the run is our own echo, not news.
     rm -f "$CW_EV_WIPE" "$CW_EV_LEFT"
-    _cw_out=$(echo "$_cw_all" | tail -n 1)
+    # The helper's answer is its last "cw: state=" line (something printed after it, a warning from the
+    # system say, doesn't hide it); with no such line, the last line of all, which is then a failure below.
+    _cw_out=$(echo "$_cw_all" | grep '^cw: state=' | tail -n 1)
+    [ -n "$_cw_out" ] || _cw_out=$(echo "$_cw_all" | tail -n 1)
     # Killed by the limit: 137 (KILL) or 124/143. Counts as a failure, so it is retried a few times only.
     case "$_cw_rc" in 124|137|143) _cw_out="cw: state=error reason=timed out after $CW_LIMIT s" ;; esac
     # Only a "cw: state=..." line the helper wrote itself is an answer. Nothing at all, or something else (a
@@ -1278,7 +1281,8 @@ cw_reader_stop() {
 }
 
 # Every second: keeps the event reader going while Continue Watching is on, then turns what it caught into runs.
-#  - wipe: Amazon threw our row away. A run in 5 seconds (its own removal is done by then), at most one a minute.
+#  - wipe: Amazon threw our row away. A run in 5 seconds (its own removal is done by then), at most one a minute
+#    (a second wipe inside the minute waits for the minute to end).
 #    Ignored while the row is known to be missing (the back-off must hold), and for 3 seconds after our own run
 #    (a late echo of our own signal).
 #  - left: the home screen went behind another app. If Amazon's files have changed since our last run, a run in
@@ -1307,10 +1311,15 @@ cw_events_tick() {
     if [ "$CW_TICK" -lt "$CW_EV_IGNORE" ]; then rm -f "$CW_EV_WIPE" "$CW_EV_LEFT"; return 0; fi
     if [ -e "$CW_EV_WIPE" ]; then
         rm -f "$CW_EV_WIPE"
-        if [ "$CW_LAST" != waiting ] && [ $((CW_TICK - CW_LAST_WIPE)) -ge 60 ] && [ $((CW_TICK - CW_LAST_RUN)) -ge 3 ]; then
-            CW_LAST_WIPE=$CW_TICK
+        # A wipe run already on its way covers this one too. One that comes within a minute of the last wipe
+        # run is not dropped but put off until the minute is up: Amazon sometimes wipes twice in a row, and the
+        # second one takes away the cards the first run has just put back.
+        if [ "$CW_LAST" != waiting ] && [ $((CW_TICK - CW_LAST_RUN)) -ge 3 ] && ! { [ "$CW_DUE" = 1 ] && [ "$CW_REASON" = wipe ]; }; then
+            _ce_at=$((CW_TICK + 5))
+            [ "$_ce_at" -lt $((CW_LAST_WIPE + 60)) ] && _ce_at=$((CW_LAST_WIPE + 60))
             cw_due wipe
-            CW_NEXT=$((CW_TICK + 5))
+            CW_NEXT=$_ce_at
+            CW_LAST_WIPE=$_ce_at
         fi
     fi
     if [ -e "$CW_EV_LEFT" ]; then

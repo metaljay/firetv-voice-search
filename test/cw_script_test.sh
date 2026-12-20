@@ -689,10 +689,12 @@ evreset; CW_EV_IGNORE=0; : > "$CW_EV_WIPE"
 cw_events_tick
 check "wipe: a run is due, reason wipe, about 5 s later" "1 wipe 5" "$CW_DUE $CW_REASON $((CW_NEXT - CW_TICK))"
 check "wipe: the event is used up" no "$([ -e "$CW_EV_WIPE" ] && echo yes || echo no)"
-CW_TICK=$((CW_TICK + 20)); CW_DUE=0; : > "$CW_EV_WIPE"; cw_events_tick
-check "wipe: a second one within 60 s makes no run" 0 "$CW_DUE"
-CW_TICK=$((CW_TICK + 41)); : > "$CW_EV_WIPE"; cw_events_tick
-check "wipe: one 60 s after the first does" "1 wipe" "$CW_DUE $CW_REASON"
+_w1=$CW_NEXT; CW_TICK=$((CW_TICK + 2)); : > "$CW_EV_WIPE"; cw_events_tick
+check "wipe: a second one while the run is on its way changes nothing" "1 wipe 0" "$CW_DUE $CW_REASON $((CW_NEXT - _w1))"
+CW_TICK=$((CW_TICK + 18)); CW_DUE=0; CW_LAST_RUN=$((CW_TICK - 15)); : > "$CW_EV_WIPE"; cw_events_tick
+check "wipe: one within a minute of the last wipe run is put off until the minute is up, not dropped" "1 wipe 45" "$CW_DUE $CW_REASON $((CW_NEXT - CW_TICK))"
+CW_TICK=$((CW_TICK + 120)); CW_DUE=0; CW_LAST_RUN=$((CW_TICK - 60)); : > "$CW_EV_WIPE"; cw_events_tick
+check "wipe: one well after the last is 5 s away again" "1 wipe 5" "$CW_DUE $CW_REASON $((CW_NEXT - CW_TICK))"
 evreset; CW_LAST=waiting; : > "$CW_EV_WIPE"; cw_events_tick
 check "wipe: ignored while the row is known to be missing" "0 no" "$CW_DUE $([ -e "$CW_EV_WIPE" ] && echo yes || echo no)"
 evreset; CW_LAST_RUN=$((CW_TICK - 1)); : > "$CW_EV_WIPE"; cw_events_tick
@@ -738,6 +740,9 @@ check "output: a crash line is an error" "error 1" "$CW_LAST $CW_DUE"
 check "output: ... and the log says what it saw (no '=' kept, 80 characters at most)" "cw: state=error reason=no usable answer from the helper (Exception in thread main java.lang.NoClassDefFoundError: com/metaljay/cw/Runner) [sleep]" "$(tail -n 1 "$LOG")"
 OUT="cw: unknown command"; evrun
 check "output: 'cw: unknown command' is an error" "error" "$CW_LAST"
+OUT="cw: state=on cards=3 wrote=1
+WARNING: linker: something the system printed afterwards"; evrun
+check "output: a line printed after the helper's answer doesn't hide it" "ok 0" "$CW_LAST $CW_DUE"
 OUT="cw: state=on cards=3 wrote=1"; evrun
 check "output: state=on is ok" "ok 0" "$CW_LAST $CW_DUE"
 OUT="cw: state=off cards=0 wrote=0"; evrun
