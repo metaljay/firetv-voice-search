@@ -878,7 +878,8 @@ EOF
 F1="12-21 21:42:26.323 I/wm_set_resumed_activity(  633): [0,com.amazon.tv.ftvambient/.MainActivity,minimalResumeActivityLocked]"
 cw_reader_loop < "$TMP/lines"
 check "events: an am_kill line (or any other but a memory kill) writes no top" 0 "$(mllines top)"
-check "events: every tag's line lands unchanged" "" "$(sed -n 's/^ev //p' "$ML_LOG" | diff "$TMP/lines" - 2>&1)"
+sed -n 's/^ev //p' "$ML_LOG" > "$TMP/landed"   # (two real files: busybox diff would want /tmp to read a pipe)
+check "events: every tag's line lands unchanged" same "$(cmp -s "$TMP/lines" "$TMP/landed" && echo same || echo different)"
 printf '%s\n' "$F1" | cw_reader_loop
 check "events: a front line lands unchanged, with a sample" "front $F1 $S_WANT" "$(tail -n 1 "$ML_LOG")"
 : > "$ML_LOG"
