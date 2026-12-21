@@ -918,7 +918,8 @@ install_tile() {
 # Lines: boot (logging started), run (one Continue Watching helper run), after (about 5 and 15 seconds
 # after it), tick (every 5 minutes while the screen is on), ev (a line from the system log about an app
 # starting, closing or crashing), top (the processes holding most memory) and front (which app came to
-# the front). The system-log lines come from the event reader, so they need Continue Watching to be on.
+# the front). The system-log lines come from Continue Watching's event reader, which is kept going while
+# this log is on, with Continue Watching off too (cw_events_tick).
 ML_FLAG=/data/adb/stremio_voice_memlog     # exists: logging is on
 ML_LOG=/data/adb/stremio_voice_mem.log     # mode 600; moved to .1 when it passes ML_MAX (the main loop only)
 ML_MAX=5242880                             # 5 MB
@@ -1126,6 +1127,7 @@ CW_READER=""       # pid of the event reader (the loop reading logcat); empty wh
 CW_EV_NEXT=0       # the earliest tick at which the event reader may be started again
 CW_EV_IGNORE=0     # events before this tick are dropped (logcat replays its last matching line when the reader starts)
 CW_EV_SAID=0       # 1: "event watcher couldn't start" has been logged
+CW_EV_OFF=0        # 1: the reader is going for the memory log only (Continue Watching is off)
 
 # Marks the row as due. The reason decides how soon to look at the home screen again.
 # Reasons: boot, sleep, wake, remove, switch, minute, title, refresh, art, stamp, wipe, left.
@@ -1464,7 +1466,8 @@ cw_reader_stop() {
     rm -f "$CW_EV_LCPID" "$CW_EV_WIPE" "$CW_EV_LEFT"
 }
 
-# Every second: keeps the event reader going while Continue Watching is on, then turns what it caught into runs.
+# Every second: keeps the event reader going while Continue Watching or the memory log is on, then, with
+# Continue Watching on, turns what it caught into runs (with it off, what it caught is thrown away).
 #  - wipe: Amazon threw our row away. A run in 5 seconds (its own removal is done by then), at most one a minute
 #    (a second wipe inside the minute waits for the minute to end).
 #    Ignored while the row is known to be missing (the back-off must hold), and for 3 seconds after our own run
@@ -1473,7 +1476,9 @@ cw_reader_stop() {
 #    15 seconds (not at once: the app that is opening needs the stick's memory first). A run that is already due
 #    stays as it is; if the home screen is showing, the hold logic runs it.
 cw_events_tick() {
-    if [ "$PV_MASTER" = 0 ] || [ ! -f "$CW_DEX" ]; then
+    _ce_cw=1
+    { [ "$PV_MASTER" = 0 ] || [ ! -f "$CW_DEX" ]; } && _ce_cw=0
+    if [ "$_ce_cw" = 0 ] && [ "$ML_ON" != 1 ]; then
         if [ -n "$CW_READER" ] || [ -e "$CW_EV_WIPE" ] || [ -e "$CW_EV_LEFT" ]; then cw_reader_stop; fi
         return 0
     fi
@@ -1490,6 +1495,13 @@ cw_events_tick() {
             CW_EV_NEXT=$((CW_TICK + 30))
             [ "$CW_EV_SAID" = 1 ] || { CW_EV_SAID=1; say "cw: event watcher couldn't start (no logcat), cards are put back by the timers only"; }
         fi
+    fi
+    # Continue Watching off: nothing is made due. Back on: what was caught just before is old news.
+    if [ "$_ce_cw" = 0 ] || [ "$CW_EV_OFF" = 1 ]; then
+        CW_EV_OFF=0
+        [ "$_ce_cw" = 0 ] && CW_EV_OFF=1
+        if [ -e "$CW_EV_WIPE" ] || [ -e "$CW_EV_LEFT" ]; then rm -f "$CW_EV_WIPE" "$CW_EV_LEFT"; fi
+        return 0
     fi
     [ -e "$CW_EV_WIPE" ] || [ -e "$CW_EV_LEFT" ] || return 0
     if [ "$CW_TICK" -lt "$CW_EV_IGNORE" ]; then rm -f "$CW_EV_WIPE" "$CW_EV_LEFT"; return 0; fi

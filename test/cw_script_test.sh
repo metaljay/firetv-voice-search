@@ -934,8 +934,37 @@ check "switch on: the reader is restarted once, with the tags" "1 $MORE" "$START
 rm -f "$ML_FLAG"; cw_tick; cw_tick; cw_tick
 check "switch off: restarted once more, without them" "2 " "$STARTS $ML_TAGS"
 : > "$ML_FLAG"; PV_MASTER=0; cw_tick; cw_tick
-check "switch on with Continue Watching off: no reader is started for the log" "2 " "$STARTS $CW_READER"
-rm -f "$ML_FLAG"; cw_tick; PV_MASTER=""; rm -f "$UPD/screen"
+alive() { [ -n "$1" ] && kill -0 "$1" 2>/dev/null && echo alive || echo gone; }
+events() { echo "$(there "$CW_EV_WIPE") $(there "$CW_EV_LEFT")"; }
+check "switch on with Continue Watching off: the reader is started for the log" "3 alive" "$STARTS $(alive "$CW_READER")"
+_rd=$CW_READER
+# Continue Watching off, log on: the one reader stays, what it catches is thrown away, nothing is due
+CW_DUE=0; CACHE=b; CW_TICK=$((CW_TICK + 5)); : > "$CW_EV_WIPE"; : > "$CW_EV_LEFT"; cw_events_tick
+check "CW off, log on: the event files are cleared and no run is due" "no no 0" "$(events) $CW_DUE"
+cw_tick; cw_tick
+check "CW off, log on: the same reader carries on" "3 $_rd" "$STARTS $CW_READER"
+# Continue Watching back on: an event caught just before is not acted on, the reader is not restarted
+: > "$CW_EV_WIPE"; : > "$CW_EV_LEFT"; PV_MASTER=1; cw_events_tick
+check "CW back on: an old event makes nothing due" "no no 0" "$(events) $CW_DUE"
+check "CW back on: the reader is not restarted" "3 $_rd" "$STARTS $CW_READER"
+CW_LAST=ok; CW_LAST_RUN=0; CW_LAST_WIPE=-60; : > "$CW_EV_WIPE"; cw_events_tick
+check "CW back on: the next wipe works as before" "1 wipe" "$CW_DUE $CW_REASON"
+# the reader dies while Continue Watching is off: noted, restarted after 10 s
+CW_DUE=0; PV_MASTER=0; cw_events_tick; kill "$CW_READER" 2>/dev/null; sleep 1
+: > "$LOG"; CW_EV_NEXT=0; cw_events_tick
+check "CW off, log on: a dead reader is noted and not restarted at once" "3 1 " "$STARTS $(grep -c 'event watcher stopped' "$LOG") $CW_READER"
+CW_TICK=$((CW_TICK + 10)); cw_events_tick
+check "CW off, log on: restarted after 10 s" "4 alive" "$STARTS $(alive "$CW_READER")"
+# the log switched off while Continue Watching is off: the reader stops and stays stopped
+_rd=$CW_READER; rm -f "$ML_FLAG"; cw_tick; n=0; while [ "$n" -lt 40 ]; do cw_tick; n=$((n + 1)); done
+check "log off with CW off: the reader stops and stays stopped" "4 gone " "$STARTS $(alive "$_rd") $CW_READER"
+# both off: as before the log
+: > "$CW_EV_WIPE"; : > "$CW_EV_LEFT"; cw_events_tick
+check "CW off, log off: the event files are cleared, no reader" "no no 4 " "$(events) $STARTS $CW_READER"
+# the same with no helper file
+: > "$ML_FLAG"; PV_MASTER=""; CW_DEX="$TMP/missing.dex"; CW_DUE=0; cw_tick; : > "$CW_EV_WIPE"; CW_TICK=$((CW_TICK + 5)); cw_events_tick
+check "no cw.dex, log on: the reader runs, nothing is due" "5 alive no 0" "$STARTS $(alive "$CW_READER") $(there "$CW_EV_WIPE") $CW_DUE"
+CW_DEX="$TMP/cw.dex"; rm -f "$ML_FLAG"; cw_tick; rm -f "$UPD/screen"
 
 # 10. the log stays private
 check "private: do_savelog doesn't mention it" 0 "$(extract do_savelog | grep -c -e stremio_voice_mem -e ML_)"
