@@ -13,6 +13,9 @@ CW_KEEP=/data/adb/vs_cw_uninstall
 rm -rf "$CW_KEEP"
 if [ -f "${0%/*}/cw.dex" ] && mkdir -p "$CW_KEEP" && cp "${0%/*}/cw.dex" "$CW_KEEP/cw.dex"; then :; else CW_KEEP=""; fi
 
+# The private memory log and its switch file, if there are any.
+rm -f /data/adb/stremio_voice_memlog /data/adb/stremio_voice_mem.log /data/adb/stremio_voice_mem.log.1
+
 (
     while [ "$(getprop sys.boot_completed)" != "1" ]; do sleep 3; done
     a11y_disable

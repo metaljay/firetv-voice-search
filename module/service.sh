@@ -910,6 +910,185 @@ install_tile() {
     rm -f "$tmp"
 }
 
+# ---------- memory log ----------
+
+# A private log of what closes the apps on the stick and what set it off. Off unless the file ML_FLAG
+# exists (only root can make it); with no such file nothing here writes anything or starts a program.
+# It is root's own file: it is not part of the saved log or the Help report, and it is never uploaded.
+# Lines: boot (logging started), run (one Continue Watching helper run), after (about 5 and 15 seconds
+# after it), tick (every 5 minutes while the screen is on), ev (a line from the system log about an app
+# starting, closing or crashing), top (the processes holding most memory) and front (which app came to
+# the front). The system-log lines come from the event reader, so they need Continue Watching to be on.
+ML_FLAG=/data/adb/stremio_voice_memlog     # exists: logging is on
+ML_LOG=/data/adb/stremio_voice_mem.log     # mode 600; moved to .1 when it passes ML_MAX (the main loop only)
+ML_MAX=5242880                             # 5 MB
+ML_TAGLIST="lowmemorykiller:I killinfo:I am_kill:I am_proc_died:I am_crash:I am_anr:I am_proc_start:I am_mem_factor:I wm_set_resumed_activity:I"
+ML_MEMINFO=/proc/meminfo; ML_VMSTAT=/proc/vmstat; ML_PSI=/proc/pressure/memory; ML_UPTIME=/proc/uptime; ML_PROC=/proc
+ML_ON=0            # 1: logging is on (ml_tick)
+ML_TAGS=""         # the extra tags for the event reader's logcat; empty when off
+ML_S=""            # the last sample (ml_sample)
+ML_UP=""           # the last uptime read, whole seconds (ml_up)
+ML_UP0=""; ML_S0=""; ML_UP1=""; ML_S1=""   # before and straight after a helper run
+ML_A5=0; ML_A15=0  # the ticks at which the two "after" lines are due (0: none)
+ML_TOP_LAST=-60    # uptime of the event reader's last "top" (at most one a minute)
+ML_NICE=""         # set to run "top" at low priority
+
+# One line in the log.
+ml_line() {
+    [ "$ML_ON" = 1 ] || return 0
+    [ -f "$ML_LOG" ] || { : >> "$ML_LOG"; chmod 600 "$ML_LOG"; }
+    printf '%s\n' "$1" >> "$ML_LOG"
+}
+
+ml_up() {
+    [ "$ML_ON" = 1 ] || return 0
+    ML_UP=""
+    [ -r "$ML_UPTIME" ] || return 0
+    read -r _ml_up _ml_rest < "$ML_UPTIME"
+    ML_UP=${_ml_up%%.*}
+}
+
+# ML_S: memory available and swap free (kB), major page faults and pages swapped in (counts since
+# boot), and the time in microseconds that some, or all, programs have waited for memory. Only the
+# shell's "read" is used; a missing file leaves its values empty.
+ml_sample() {
+    [ "$ML_ON" = 1 ] || return 0
+    _ml_ma=""; _ml_sf=""; _ml_maj=""; _ml_si=""; _ml_ps=""; _ml_pf=""
+    if [ -r "$ML_MEMINFO" ]; then
+        while read -r _ml_k _ml_v _ml_rest; do
+            case "$_ml_k" in MemAvailable:) _ml_ma=$_ml_v ;; SwapFree:) _ml_sf=$_ml_v ;; esac
+            [ -n "$_ml_ma" ] && [ -n "$_ml_sf" ] && break
+        done < "$ML_MEMINFO"
+    fi
+    if [ -r "$ML_VMSTAT" ]; then
+        while read -r _ml_k _ml_v _ml_rest; do
+            case "$_ml_k" in pgmajfault) _ml_maj=$_ml_v ;; pswpin) _ml_si=$_ml_v ;; esac
+            [ -n "$_ml_maj" ] && [ -n "$_ml_si" ] && break
+        done < "$ML_VMSTAT"
+    fi
+    if [ -r "$ML_PSI" ]; then
+        while read -r _ml_k _ml_rest; do
+            case "$_ml_k" in some) _ml_ps=${_ml_rest##*total=} ;; full) _ml_pf=${_ml_rest##*total=} ;; esac
+            [ -n "$_ml_ps" ] && [ -n "$_ml_pf" ] && break
+        done < "$ML_PSI"
+    fi
+    ML_S="ma=$_ml_ma sf=$_ml_sf maj=$_ml_maj si=$_ml_si ps=$_ml_ps pf=$_ml_pf"
+}
+
+# The 12 processes holding most memory (their own memory plus what is swapped out), biggest first, as
+# name:pid:anonKB:swapKB. Kernel threads (no RssAnon) are left out. The status files go through "cat",
+# which carries on when a process has gone meanwhile (awk would stop). The full name comes from cmdline
+# (status cuts it to 15 characters), for those 12 only.
+ml_top() {
+    [ "$ML_ON" = 1 ] || return 0
+    ml_up
+    _ml_line="top up=$ML_UP"
+    _ml_list=$(cat "$ML_PROC"/[0-9]*/status 2>/dev/null | $ML_NICE awk '
+        function done_one() { if (anon != "") print anon + swap, pid, anon, swap + 0, name; anon = ""; swap = 0 }
+        /^Name:/ { done_one(); name = $0; sub(/^Name:[ \t]*/, "", name) }
+        /^Pid:/ { pid = $2 }
+        /^RssAnon:/ { anon = $2 }
+        /^VmSwap:/ { swap = $2 }
+        END { done_one() }' | sort -rn | head -n 12)
+    while read -r _ml_t _ml_p _ml_a _ml_w _ml_n; do
+        [ -n "$_ml_p" ] || continue
+        _ml_c=$(tr '\000' '\n' 2>/dev/null < "$ML_PROC/$_ml_p/cmdline" | head -n 1)
+        _ml_line="$_ml_line ${_ml_c:-$_ml_n}:$_ml_p:$_ml_a:$_ml_w"
+    done <<EOF
+$_ml_list
+EOF
+    ml_line "$_ml_line"
+}
+
+# What the event reader does with a line, by its tag ("-v time" pads a short tag with spaces).
+ml_event() {
+    [ "$ML_ON" = 1 ] || return 0
+    _ml_tag=${1#*/}; _ml_tag=${_ml_tag%%\(*}; _ml_tag=${_ml_tag%% *}
+    case "$_ml_tag" in
+        lowmemorykiller)
+            ml_line "ev $1"
+            case "$1" in
+                *"Kill "*)
+                    ml_up
+                    if [ $((${ML_UP:-0} - ML_TOP_LAST)) -ge 60 ]; then ML_TOP_LAST=${ML_UP:-0}; ml_top; fi ;;
+            esac ;;
+        killinfo|am_kill|am_proc_died|am_crash|am_anr|am_proc_start|am_mem_factor) ml_line "ev $1" ;;
+        wm_set_resumed_activity) ml_sample; ml_line "front $1 $ML_S" ;;
+    esac
+}
+
+ml_before() {
+    [ "$ML_ON" = 1 ] || return 0
+    ml_up; ML_UP0=$ML_UP
+    ml_sample; ML_S0=$ML_S
+}
+
+ml_end() {
+    [ "$ML_ON" = 1 ] || return 0
+    ml_up; ML_UP1=$ML_UP
+    ml_sample; ML_S1=$ML_S
+}
+
+# ml_run ANSWER: the line for one helper run, and the two "after" lines to come.
+ml_run() {
+    [ "$ML_ON" = 1 ] || return 0
+    ml_line "run $(date '+%m-%d %H:%M:%S') up=$ML_UP0..$ML_UP1 reason=$CW_REASON try=$CW_TRIES | before $ML_S0 | end $ML_S1 | $1"
+    ML_A5=$((CW_TICK + 5)); ML_A15=$((CW_TICK + 15))
+}
+
+# ml_after SECONDS
+ml_after() {
+    [ "$ML_ON" = 1 ] || return 0
+    ml_up; ml_sample
+    ml_line "after +$1 up=$ML_UP $ML_S"
+}
+
+# The 5-minute line, with the Wi-Fi frequency, and "top" in the background so the loop is not held up.
+ml_periodic() {
+    [ "$ML_ON" = 1 ] || return 0
+    ml_up; ml_sample
+    _ml_iw=$(iw dev wlan0 link 2>/dev/null)
+    _ml_f=""
+    case "$_ml_iw" in *"freq: "*) _ml_f=${_ml_iw#*freq: }; _ml_f=${_ml_f%%[!0-9]*} ;; esac
+    ml_line "tick $(date '+%m-%d %H:%M:%S') up=$ML_UP $ML_S wifi=$_ml_f"
+    ( ML_NICE="nice -n 10"; ml_top ) &
+}
+
+ml_rotate() {
+    [ "$ML_ON" = 1 ] || return 0
+    _ml_sz=$(wc -c 2>/dev/null < "$ML_LOG")
+    _ml_sz=${_ml_sz##* }
+    if [ "${_ml_sz:-0}" -gt "$ML_MAX" ]; then
+        mv -f "$ML_LOG" "$ML_LOG.1"
+        : >> "$ML_LOG"; chmod 600 "$ML_LOG"
+    fi
+}
+
+# Once a second, from cw_tick: notices the switch file appearing or going (the event reader is then
+# stopped, and cw_events_tick starts it again with the right tags), and writes what is due.
+ml_tick() {
+    if [ -e "$ML_FLAG" ]; then _ml_now=1; else _ml_now=0; fi
+    if [ "$_ml_now" != "$ML_ON" ]; then
+        ML_ON=$_ml_now
+        ML_TAGS=""; ML_A5=0; ML_A15=0
+        if [ "$ML_ON" = 1 ]; then
+            ML_TAGS=$ML_TAGLIST
+            ml_up
+            ml_line "boot $(date '+%m-%d %H:%M:%S') up=$ML_UP version=$RUN_VER"
+        fi
+        cw_reader_stop
+    fi
+    [ "$ML_ON" = 1 ] || return 0
+    if [ "$ML_A5" -gt 0 ] && [ "$CW_TICK" -ge "$ML_A5" ]; then ML_A5=0; ml_after 5; fi
+    if [ "$ML_A15" -gt 0 ] && [ "$CW_TICK" -ge "$ML_A15" ]; then ML_A15=0; ml_after 15; fi
+    if [ $((CW_TICK % 300)) -eq 0 ]; then
+        cw_read_screen
+        [ "$CW_SCREEN" = on ] && ml_periodic
+    fi
+    [ $((CW_TICK % 60)) -eq 0 ] && ml_rotate
+    return 0
+}
+
 # ---------- Continue Watching ----------
 
 CWDIR=/data/data/$PKG/files/cw          # the helper's working folder (owned by the app)
@@ -1123,6 +1302,7 @@ cw_maybe_run() {
     if [ -z "$CW_TIMEOUT_OK" ]; then
         if timeout -s KILL 5 true >/dev/null 2>&1; then CW_TIMEOUT_OK=1; else CW_TIMEOUT_OK=0; say "cw: no timeout command here, the helper runs without a time limit"; fi
     fi
+    ml_before
     # At low priority (nice), so a run never takes the processor from something being watched.
     if [ "$CW_TIMEOUT_OK" = 1 ]; then
         _cw_all=$(CLASSPATH="$CW_DEX" nice -n 10 timeout -s KILL "$CW_LIMIT" app_process /system/bin com.metaljay.cw.Main run 2>&1)
@@ -1130,6 +1310,7 @@ cw_maybe_run() {
         _cw_all=$(CLASSPATH="$CW_DEX" nice -n 10 app_process /system/bin com.metaljay.cw.Main run 2>&1)
     fi
     _cw_rc=$?
+    ml_end
     # Our own signal makes Amazon log the same "removing the row" line a wipe does, a second or two before
     # the run ends: what the event reader caught during the run is our own echo, not news.
     rm -f "$CW_EV_WIPE" "$CW_EV_LEFT"
@@ -1151,6 +1332,7 @@ cw_maybe_run() {
     esac
     cw_own
     say "$_cw_out [$CW_REASON]"
+    ml_run "$_cw_out"
     CW_LAST_RUN=$CW_TICK
     CW_STAMP=$(cw_cache_stamp)   # taken after the run, so our own write doesn't count as Amazon's change
     # A picture still waiting for a retry ("art=<seconds>"): look again then, but not within 2 minutes.
@@ -1247,6 +1429,7 @@ cw_reader_loop() {
             wipe) : > "$CW_EV_WIPE" ;;
             left) : > "$CW_EV_LEFT" ;;
         esac
+        ml_event "$_cr_l"   # the memory log's own lines; nothing when it is off
     done
 }
 
@@ -1257,12 +1440,13 @@ cw_is_logcat() {
     grep -q 'MediaBrowseCacheContext' "/proc/$1/cmdline" 2>/dev/null   # our event reader's own logcat, never any other
 }
 
-# Starts the event reader: one logcat for both buffers, from now on (-T 1), with only the two tags it needs.
+# Starts the event reader: one logcat for both buffers, from now on (-T 1), with only the two tags it needs
+# (and the memory log's tags while that is on: ML_TAGS, unquoted on purpose, empty otherwise).
 # Never clears the system log.
 cw_reader_start() {
     command -v logcat >/dev/null 2>&1 || return 1
     rm -f "$CW_EV_WIPE" "$CW_EV_LEFT" "$CW_EV_LCPID"
-    { logcat -v time -b main,events -T 1 -s MediaBrowseCacheContext:I wm_pause_activity:I 2>/dev/null & echo $! > "$CW_EV_LCPID"; wait; } | cw_reader_loop &
+    { logcat -v time -b main,events -T 1 -s MediaBrowseCacheContext:I wm_pause_activity:I $ML_TAGS 2>/dev/null & echo $! > "$CW_EV_LCPID"; wait; } | cw_reader_loop &
     CW_READER=$!
     return 0
 }
@@ -1334,6 +1518,7 @@ cw_events_tick() {
 # Called once a second.
 cw_tick() {
     CW_TICK=$((CW_TICK + 1))
+    ml_tick
     [ -f "$UPD/cw_request" ] && cw_take_request
     cw_events_tick
     [ $((CW_TICK % 15)) -eq 0 ] && cw_history_check

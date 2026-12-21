@@ -49,6 +49,15 @@ timeout() { # -s KILL <seconds> command...
     "$@"
 }
 
+# The memory log: its functions are loaded here (cw_tick and cw_maybe_run call them), off until its own tests.
+for f in ml_line ml_up ml_sample ml_top ml_event ml_before ml_end ml_run ml_after ml_periodic ml_rotate ml_tick; do
+    [ -n "$(extract $f)" ] || { echo "FAIL could not find $f in service.sh"; exit 1; }
+    eval "$(extract $f)"
+done
+eval "$(grep '^ML_' "$SERVICE")"
+ML_FLAG="$TMP/ml_flag"; ML_LOG="$TMP/ml.log"; RUN_VER=9.9
+ML_MEMINFO="$TMP/meminfo"; ML_VMSTAT="$TMP/vmstat"; ML_PSI="$TMP/psi"; ML_UPTIME="$TMP/uptime"; ML_PROC="$TMP/mlproc"
+iw() { echo "Connected to (on wlan0)"; echo "	freq: 5180"; }
 eval "$(extract cw_due)"
 eval "$(extract cw_take_request)"
 eval "$(extract cw_history_changed)"; eval "$(extract cw_fingerprint)"; eval "$(extract cw_history_check)"
@@ -755,5 +764,182 @@ check "output: garbage is retried four times, then left to the 30-minute check" 
 TOP="mResumedActivity: ActivityRecord{1 u0 com.amazon.tv.launcher/.ui.HomeActivity_vNext t1}"
 OUT="cw: state=on cards=3 wrote=1 wall=900ms cpu=500ms peak=40000kB"
 kill $CW_READER 2>/dev/null; PV_MASTER=""
+
+# --- the memory log
+printf 'MemTotal:        1740000 kB\nMemFree:           50000 kB\nMemAvailable:     268476 kB\nSwapTotal:        819196 kB\nSwapFree:          33320 kB\n' > "$ML_MEMINFO"
+printf 'nr_free_pages 12\npswpin 4321\npswpout 9\npgfault 99\npgmajfault 777\n' > "$ML_VMSTAT"
+printf 'some avg10=0.76 avg60=0.33 avg300=0.42 total=123456\nfull avg10=0.10 avg60=0.05 avg300=0.01 total=6543\n' > "$ML_PSI"
+echo "1234.56 999.00" > "$ML_UPTIME"
+S_WANT="ma=268476 sf=33320 maj=777 si=4321 ps=123456 pf=6543"
+mllines() { grep -c "^$1 " "$ML_LOG" 2>/dev/null || true; }
+there() { [ -e "$1" ] && echo yes || echo no; }
+
+# the logcat arguments, from the real cw_reader_start with a stand-in logcat
+LCARGS="$TMP/lcargs"
+lcargs() {
+    rm -f "$LCARGS"
+    ( eval "$cw_reader_start_real"; logcat() { echo "$*" > "$LCARGS"; }; cw_reader_start; wait ) >/dev/null 2>&1
+    cat "$LCARGS"
+}
+TODAY="-v time -b main,events -T 1 -s MediaBrowseCacheContext:I wm_pause_activity:I"
+MORE="lowmemorykiller:I killinfo:I am_kill:I am_proc_died:I am_crash:I am_anr:I am_proc_start:I am_mem_factor:I wm_set_resumed_activity:I"
+CW_EV_LCPID="$TMP/ml_lc.pid"
+rm -f "$ML_FLAG" "$ML_LOG"; ML_ON=0; ML_TAGS=""
+
+# 1. switched off
+check "memory log off: the logcat arguments are exactly today's" "$TODAY" "$(lcargs)"
+evreset; PV_MASTER=1; TOP="mResumedActivity: ActivityRecord{1 u0 com.stremio.one/.MainActivity t2}"; OUT="cw: state=on cards=3 wrote=1"
+echo on > "$UPD/screen"; CW_TICK=299; ML_S=""; cw_due sleep; cw_tick; cw_tick
+printf '%s\n' "12-21 21:53:12.714 I/am_kill (  633): [0,11165,com.amazon.aca,970,empty #17]" | cw_reader_loop
+check "memory log off: no file is written and no sample is taken" "no " "$(there "$ML_LOG") $ML_S"
+ml_sample; ml_top; ml_before; ml_end; ml_run x; ml_after 5; ml_periodic; ml_rotate; ml_line x
+check "memory log off: every function does nothing" "no " "$(there "$ML_LOG") $ML_S"
+
+# 2. switched on: one reader, with all the tags
+: > "$ML_FLAG"; ml_tick
+check "memory log on: all the tags are added to the same logcat" "$TODAY $MORE" "$(lcargs)"
+check "memory log on: one boot line with uptime and version" "1 up=1234 version=9.9" "$(mllines boot) $(sed -n 's/^boot .* \(up=.*\)$/\1/p' "$ML_LOG")"
+rm -f "$CW_EV_WIPE" "$CW_EV_LEFT"
+printf '%s\n' "$M Removing all objects with tags: [cw/home] from the cache." "12-20 19:41:41.161 I/wm_pause_activity(  641): [0,1,com.amazon.tv.launcher/.ui.HomeActivity_vNext,userLeaving=true]" | cw_reader_loop
+check "memory log on: wipe and left still work, and neither line is logged" "yes yes 0 0" "$(there "$CW_EV_WIPE") $(there "$CW_EV_LEFT") $(mllines ev) $(mllines front)"
+rm -f "$CW_EV_WIPE" "$CW_EV_LEFT"
+
+# 3. the sample
+ml_sample; check "sample: from the files" "$S_WANT" "$ML_S"
+( ML_MEMINFO="$TMP/none"; ml_sample; echo "$ML_S" ) > "$TMP/s" 2>&1
+check "sample: no meminfo, empty values and no error" "ma= sf= maj=777 si=4321 ps=123456 pf=6543" "$(cat "$TMP/s")"
+( ML_VMSTAT="$TMP/none"; ml_sample; echo "$ML_S" ) > "$TMP/s" 2>&1
+check "sample: no vmstat" "ma=268476 sf=33320 maj= si= ps=123456 pf=6543" "$(cat "$TMP/s")"
+( ML_PSI="$TMP/none"; ml_sample; echo "$ML_S" ) > "$TMP/s" 2>&1
+check "sample: no pressure file" "ma=268476 sf=33320 maj=777 si=4321 ps= pf=" "$(cat "$TMP/s")"
+( ML_UPTIME="$TMP/none"; ml_up; echo "[$ML_UP]" ) > "$TMP/s" 2>&1
+check "uptime: no file, empty and no error" "[]" "$(cat "$TMP/s")"
+
+# 4. one run line, and Continue Watching behaving the same with the log on and off
+scenario() { # on|off answer: one helper run
+    rm -f "$ML_FLAG" "$ML_LOG"; ML_ON=0; ML_TAGS=""
+    [ "$1" = on ] && : > "$ML_FLAG"
+    evreset; TOP="mResumedActivity: ActivityRecord{1 u0 com.stremio.one/.MainActivity t2}"; : > "$RUNSF"; OUT=$2
+    CW_TICK=1000; cw_due sleep; cw_tick; cw_tick
+    RESULT="$(runs) $CW_DUE $CW_NEXT $CW_TRIES $CW_LAST $CW_WATCH"
+}
+for ans in "cw: state=on cards=3 wrote=1" "cw: state=waiting cards=0 wrote=0" "cw: state=error cards=0 wrote=0 reason=boom" "cw: state=held cards=0 wrote=0"; do
+    kind=${ans#cw: state=}; kind=${kind%% *}
+    scenario off "$ans"; off=$RESULT
+    scenario on "$ans"
+    check "run ($kind): same runs, due, next, tries, last and watch with the log on and off" "$off" "$RESULT"
+    check "run ($kind): one run line, with reason, try and answer" "1 reason=sleep try=0 | $ans" "$(mllines run) $(sed -n 's/^run .*\(reason=[^ ]* try=[^ ]*\) .*| \(cw: .*\)$/\1 | \2/p' "$ML_LOG")"
+done
+check "run: uptime at both ends and both samples" 1 "$(grep -c "^run .* up=1234\.\.1234 .* | before $S_WANT | end $S_WANT | " "$ML_LOG")"
+CW_TRIES=2; CW_REASON=title; : > "$ML_LOG"; ml_before; ml_end; ml_run "cw: state=on"
+check "run: the try number is the one in hand" 1 "$(grep -c 'reason=title try=2 ' "$ML_LOG")"
+
+# 5. the lines after a run
+after() { sed -n 's/^after \(+[0-9]*\) .*/\1/p' "$ML_LOG" | tr '\n' ' ' | sed 's/ $//'; }
+rm -f "$UPD/screen"; CW_DUE=0; : > "$ML_LOG"; CW_TICK=2000; ml_run "cw: state=on"
+CW_TICK=2003; cw_tick; check "after: nothing at 4 s" "" "$(after)"
+cw_tick; check "after: the first at 5 s" "+5" "$(after)"
+CW_TICK=2013; cw_tick; check "after: nothing more at 14 s" "+5" "$(after)"
+cw_tick; check "after: the second at 15 s" "+5 +15" "$(after)"
+cw_tick; check "after: and no more" "+5 +15" "$(after)"
+check "after: with uptime and sample" 2 "$(grep -c "^after +[0-9]* up=1234 $S_WANT\$" "$ML_LOG")"
+: > "$ML_LOG"; CW_TICK=2100; ml_run "cw: state=on"; CW_TICK=2107; cw_tick; ml_run "cw: state=on"
+n=0; while [ "$n" -lt 30 ]; do cw_tick; n=$((n + 1)); done
+check "after: a second run in between starts the two afresh" "+5 +5 +15" "$(after)"
+
+# 6. the 5-minute line
+CW_DUE=0; : > "$ML_LOG"; echo off > "$UPD/screen"; CW_TICK=2999; cw_tick
+check "tick: none with the screen off" 0 "$(mllines tick)"
+rm -f "$UPD/screen"; CW_TICK=3299; cw_tick
+check "tick: none with no screen file" 0 "$(mllines tick)"
+echo on > "$UPD/screen"; CW_TICK=3598; cw_tick
+check "tick: not at 3599" 0 "$(mllines tick)"
+cw_tick; sleep 1   # (the top beside it is written in the background)
+check "tick: at 3600, with the sample and the Wi-Fi frequency" 1 "$(grep -c "^tick .* up=1234 $S_WANT wifi=5180\$" "$ML_LOG")"
+check "tick: ... and a top with it" 1 "$(mllines top)"
+n=0; while [ "$n" -lt 299 ]; do cw_tick; n=$((n + 1)); done
+check "tick: not again for 299 s" 1 "$(mllines tick)"
+cw_tick; sleep 1
+check "tick: again 300 s on" 2 "$(mllines tick)"
+rm -f "$UPD/screen"
+
+# 7. the system-log lines
+: > "$ML_LOG"; ML_TOP_LAST=-60
+L1="12-21 21:53:36.226 I/lowmemorykiller(  231): Kill 'com.stremio.one' (12337), uid 10255, oom_adj 965 to free 34820kB; reason: low watermark is breached and swap is low (33320kB < 40956kB)"
+cat > "$TMP/lines" <<'EOF'
+12-21 21:53:36.226 I/killinfo(  231): [12337,10255,965,201,34820,3,22164,391644,6528,10620,12556,2832,819196,33320,98380,268476,203028,184624,32684,117652,35408,42460,0,0,0,0,15849,0,0,0.760000,0.330000,0.420000,0.370000,4.740000]
+12-21 21:53:12.714 I/am_kill (  633): [0,11165,com.amazon.aca,970,empty #17]
+12-21 21:53:36.259 I/am_proc_died(  633): [0,12337,com.stremio.one,965,48121]
+12-21 21:48:38.932 I/am_proc_start(  633): [0,12861,10142,com.amazon.firebat,prewarm,]
+12-21 21:53:36.263 I/am_mem_factor(  633): [3,0]
+12-21 21:53:40.000 I/am_crash(  633): [12337,0,com.stremio.one,953695813,java.lang.RuntimeException,a \n b,Main.java,1]
+12-21 21:53:41.000 I/am_anr  (  633): [0,12337,com.stremio.one,953695813,Input dispatching timed out]
+EOF
+F1="12-21 21:42:26.323 I/wm_set_resumed_activity(  633): [0,com.amazon.tv.ftvambient/.MainActivity,minimalResumeActivityLocked]"
+cw_reader_loop < "$TMP/lines"
+check "events: an am_kill line (or any other but a memory kill) writes no top" 0 "$(mllines top)"
+check "events: every tag's line lands unchanged" "" "$(sed -n 's/^ev //p' "$ML_LOG" | diff "$TMP/lines" - 2>&1)"
+printf '%s\n' "$F1" | cw_reader_loop
+check "events: a front line lands unchanged, with a sample" "front $F1 $S_WANT" "$(tail -n 1 "$ML_LOG")"
+: > "$ML_LOG"
+printf '%s\n' "--------- beginning of events" "12-21 21:53:36.000 I/wm_resume_activity(  633): [0,1,com.stremio.one/.MainActivity]" "12-21 21:53:36.000 I/ActivityManager(  633): am_kill am_crash lowmemorykiller" "" | cw_reader_loop
+check "events: other lines don't land" 0 "$(wc -l < "$ML_LOG" | tr -d ' ')"
+printf '%s\n' "$L1" | cw_reader_loop
+check "events: a memory kill lands unchanged" "ev $L1" "$(head -n 1 "$ML_LOG")"
+: > "$ML_LOG"; ML_TOP_LAST=-60
+printf '%s\n' "$L1" "$L1" | cw_reader_loop
+check "events: a memory kill writes one top; a second within a minute writes none" "2 1" "$(mllines ev) $(mllines top)"
+ML_TOP_LAST=1234
+echo "1293.00 1" > "$ML_UPTIME"; : > "$ML_LOG"; ml_event "$L1"
+check "events: 59 s after the last top: none" 0 "$(mllines top)"
+echo "1294.00 1" > "$ML_UPTIME"; ml_event "$L1"
+check "events: 60 s after: another" 1 "$(mllines top)"
+echo "1234.56 999.00" > "$ML_UPTIME"
+
+# 7b. top
+rm -rf "$ML_PROC"; mkdir -p "$ML_PROC"
+proc() { # pid name anonKB swapKB [cmdline]
+    mkdir -p "$ML_PROC/$1"
+    { printf 'Name:\t%s\nPid:\t%s\n' "$2" "$1"; [ -n "$3" ] && printf 'RssAnon:\t%8s kB\nVmSwap:\t%8s kB\n' "$3" "$4"; echo "Threads: 1"; } > "$ML_PROC/$1/status"
+    if [ -n "$5" ]; then printf '%s\000--arg\000' "$5" > "$ML_PROC/$1/cmdline"; fi
+}
+i=1; while [ "$i" -le 13 ]; do proc $((100 + i)) "p$i" $((i * 100)) 0; i=$((i + 1)); done
+proc 2 kthreadd "" ""
+proc 200 "m.stremio.one" 100 5000 com.stremio.one
+proc 201 "Binder thread" 1350 0
+: > "$ML_LOG"; ml_top
+T_LINE=$(cat "$ML_LOG")
+check "top: biggest first (own memory plus swapped), full name from cmdline" "top up=1234 com.stremio.one:200:100:5000" "$(echo "$T_LINE" | cut -d' ' -f1-3)"
+check "top: with no cmdline, the status name" 1 "$(echo "$T_LINE" | grep -c ' Binder thread:201:1350:0 p13:113:1300:0 p12:112:1200:0 ')"
+check "top: 12 at most, the smallest left out, the kernel thread skipped" "12 0 0" "$(echo "$T_LINE" | grep -o ':[0-9]*:[0-9]*:[0-9]*' | wc -l | tr -d ' ') $(echo "$T_LINE" | grep -c ' p3:103:') $(echo "$T_LINE" | grep -c kthreadd)"
+rm -rf "$ML_PROC"; : > "$ML_LOG"; ml_top
+check "top: no processes to read: a bare line, no error" "top up=1234" "$(cat "$ML_LOG")"
+
+# 8. rotation
+ML_MAX=100; rm -f "$ML_LOG" "$ML_LOG.1"
+printf '%0100d' 0 > "$ML_LOG"; ml_rotate
+check "rotate: at the limit: not yet" no "$(there "$ML_LOG.1")"
+echo "first file" >> "$ML_LOG"; ml_rotate
+check "rotate: past it: moved to .1, a new empty file" "1 0" "$(grep -c 'first file' "$ML_LOG.1") $(wc -c < "$ML_LOG" | tr -d ' ')"
+printf '%0101d\n' 1 > "$ML_LOG"; CW_TICK=4019; CW_DUE=0; cw_tick
+check "rotate: the loop does it, and only one old file is kept" "0 1" "$(grep -c 'first file' "$ML_LOG.1") $(ls "$ML_LOG".* | wc -l | tr -d ' ')"
+ML_MAX=5242880
+
+# 9. switching on and off mid-run
+rm -f "$ML_FLAG" "$ML_LOG"; ML_ON=0; ML_TAGS=""; evreset; PV_MASTER=1
+cw_tick; STARTS=0; cw_tick
+check "switch: nothing changes, no restart" 0 "$STARTS"
+: > "$ML_FLAG"; cw_tick; cw_tick; cw_tick
+check "switch on: the reader is restarted once, with the tags" "1 $MORE" "$STARTS $ML_TAGS"
+rm -f "$ML_FLAG"; cw_tick; cw_tick; cw_tick
+check "switch off: restarted once more, without them" "2 " "$STARTS $ML_TAGS"
+: > "$ML_FLAG"; PV_MASTER=0; cw_tick; cw_tick
+check "switch on with Continue Watching off: no reader is started for the log" "2 " "$STARTS $CW_READER"
+rm -f "$ML_FLAG"; cw_tick; PV_MASTER=""; rm -f "$UPD/screen"
+
+# 10. the log stays private
+check "private: do_savelog doesn't mention it" 0 "$(extract do_savelog | grep -c -e stremio_voice_mem -e ML_)"
+check "private: nor does the app" "" "$(grep -rl -e 'stremio_voice_mem' "$(dirname "$0")/../app" 2>/dev/null)"
+check "uninstall: removes the switch file, the log and the old one" 1 "$(grep -c '^rm -f /data/adb/stremio_voice_memlog /data/adb/stremio_voice_mem.log /data/adb/stremio_voice_mem.log.1$' "$UNINST")"
 
 [ "$fail" = 0 ] && echo "All Continue Watching script cases pass." || { echo "$fail Continue Watching script case(s) FAILED."; exit 1; }
