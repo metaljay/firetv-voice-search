@@ -338,7 +338,123 @@ public class CwRunnerTest {
         CwKit.eq("one reader out of memory: the other apps' cards are still written", 3, o19.cards);
         CwKit.check("one reader out of memory: it is noted, the run goes on", o19.reason.contains("TiviMate") && "on".equals(o19.state) && o19.wrote);
 
+        // --- the row is looked at first: missing, with saved cards: one prompt to Amazon and nothing else
+        File d20 = tmp();
+        CwRowTest.FakeStore st20 = new CwRowTest.FakeStore();
+        Runner.run(env(d20, null, false, st20));
+        byte[] index20 = Files.readAllBytes(new File(d20, "cw/cards.json").toPath());
+        long stamp20 = new File(d20, "cw/cards.json").lastModified();
+        st20.rows.clear();
+        st20.log.clear();
+        Probe p20 = new Probe();
+        Runner.Env e20 = p20.on(env(d20, null, false, st20));
+        Runner.Outcome o20 = Runner.run(e20);
+        CwKit.check("row missing, saved cards: waiting, with the reason", "waiting".equals(o20.state) && !o20.reason.isEmpty() && o20.cards == 0 && !o20.wrote);
+        CwKit.eq("row missing, saved cards: exactly one signal", 1, ((CwRowTest.FakeSignal) e20.signal).sent);
+        CwKit.eq("row missing, saved cards: no history read, no lookup, no picture", "0 0 0", p20.counts());
+        CwKit.check("row missing, saved cards: cards.json unchanged", java.util.Arrays.equals(index20, Files.readAllBytes(new File(d20, "cw/cards.json").toPath()))
+                && stamp20 == new File(d20, "cw/cards.json").lastModified());
+        CwKit.check("row missing, saved cards: the status file says waiting", read(new File(d20, "cw/status")).contains("state=waiting"));
+        CwKit.check("row missing, saved cards: nothing written to the cache", st20.log.isEmpty());
+        // ... and the control: with the row there, the same probes are called
+        Probe p20b = new Probe();
+        Runner.run(p20b.on(env(tmp(), null, false, new CwRowTest.FakeStore())));
+        CwKit.check("(control) with the row there the probes are called", p20b.reads > 0 && p20b.lookups > 0 && p20b.pictures > 0);
+
+        // no saved cards (none yet, unreadable or empty): the full path, so nothing to show never signals
+        String[] saved21 = {null, "{{{ damaged", "{\"v\":1,\"cards\":{}}"};
+        for (String index : saved21) {
+            File d21 = tmp();
+            if (index != null) write(new File(d21, "cw/cards.json"), index);
+            CwRowTest.FakeStore st21 = new CwRowTest.FakeStore();
+            st21.rows.clear();
+            Probe p21 = new Probe();
+            Runner.Env e21 = p21.on(env(d21, null, false, st21));
+            e21.stremioCore.delete();   // nothing watched
+            e21.tivimate = null;
+            Runner.Outcome o21 = Runner.run(e21);
+            CwKit.check("row missing, nothing saved (" + index + "), nothing watched: no signal, state on", ((CwRowTest.FakeSignal) e21.signal).sent == 0 && "on".equals(o21.state));
+        }
+        // no saved cards but something watched: today's full run (history read, one signal, the index written)
+        CwRowTest.FakeStore st22 = new CwRowTest.FakeStore();
+        st22.rows.clear();
+        Probe p22 = new Probe();
+        Runner.Env e22 = p22.on(env(tmp(), null, false, st22));
+        Runner.Outcome o22 = Runner.run(e22);
+        CwKit.check("row missing, first ever run: the full path, one signal, index saved", "waiting".equals(o22.state) && p22.reads > 0
+                && ((CwRowTest.FakeSignal) e22.signal).sent == 1 && read(new File(e22.cwDir, "cards.json")).contains("tt0000001"));
+
+        // a row that only lost its tag is repaired first, not counted as missing
+        File d23 = tmp();
+        CwRowTest.FakeStore st23 = new CwRowTest.FakeStore();
+        Runner.run(env(d23, null, false, st23));
+        st23.tagged = false;
+        st23.log.clear();
+        Runner.Env e23 = env(d23, null, false, st23);
+        Runner.Outcome o23 = Runner.run(e23);
+        CwKit.check("untagged row: tag put back, a normal run, no waiting", "on".equals(o23.state) && st23.tagged && st23.log.contains("retag")
+                && ((CwRowTest.FakeSignal) e23.signal).sent == 0 && o23.cards == 3);
+
+        // master off and clear: unchanged, whatever is saved
+        File d24 = tmp();
+        CwRowTest.FakeStore st24 = new CwRowTest.FakeStore();
+        Runner.run(env(d24, null, false, st24));
+        st24.rows.clear();
+        Runner.Env e24 = env(d24, "<map><string name=\"cw_master\">0</string></map>", false, st24);
+        Runner.Outcome o24 = Runner.run(e24);
+        CwKit.check("master off, row missing, saved cards: no signal, off, index emptied", ((CwRowTest.FakeSignal) e24.signal).sent == 0 && "off".equals(o24.state)
+                && Json.map(Json.map(Json.parse(read(new File(e24.cwDir, "cards.json")))).get("cards")).isEmpty());
+        File d25 = tmp();
+        CwRowTest.FakeStore st25 = new CwRowTest.FakeStore();
+        Runner.run(env(d25, null, false, st25));
+        st25.rows.clear();
+        Runner.Env e25 = env(d25, null, false, st25);
+        e25.clear = true;
+        Runner.Outcome o25 = Runner.run(e25);
+        CwKit.check("clear, row missing, saved cards: no signal, off", ((CwRowTest.FakeSignal) e25.signal).sent == 0 && "off".equals(o25.state));
+
+        // paused is answered early too: no history read, no signal, the index left alone
+        File d26 = tmp();
+        CwRowTest.FakeStore st26 = new CwRowTest.FakeStore();
+        Runner.run(env(d26, null, false, st26));
+        String index26 = read(new File(d26, "cw/cards.json"));
+        st26.schema.get("cache").remove("locale");
+        Probe p26 = new Probe();
+        Runner.Env e26 = p26.on(env(d26, null, false, st26));
+        Runner.Outcome o26 = Runner.run(e26);
+        CwKit.check("paused: answered before any history is read", "paused".equals(o26.state) && "0 0 0".equals(p26.counts())
+                && ((CwRowTest.FakeSignal) e26.signal).sent == 0 && index26.equals(read(new File(d26, "cw/cards.json"))));
+        // a signal that fails on the early path is an error, as before
+        File d27 = tmp();
+        CwRowTest.FakeStore st27 = new CwRowTest.FakeStore();
+        Runner.run(env(d27, null, false, st27));
+        st27.rows.clear();
+        Runner.Env e27 = env(d27, null, false, st27);
+        ((CwRowTest.FakeSignal) e27.signal).fail = true;
+        CwKit.eq("row missing and the signal fails: an error", "error", Runner.run(e27).state);
+
         CwKit.done("Continue Watching run");
+    }
+
+    /** Counts what a run reads (TiviMate's database stands for the history), looks up and draws. */
+    static final class Probe {
+        int reads, lookups, pictures;
+        Runner.Env on(Runner.Env e) {
+            final Engine.Meta real = e.meta;
+            e.meta = new Engine.Meta() {
+                public List<NextEpisode.Video> videos(String id) throws IOException { lookups++; return real.videos(id); }
+            };
+            e.tivimate = new TiviMateReader.Db() {
+                public List<Map<String, Object>> query(String sql, String[] args) { reads++; return new ArrayList<Map<String, Object>>(); }
+            };
+            final FakeArt art = new FakeArt();
+            e.art = new Art.Maker() {
+                public Art.Made make(WatchItem it, boolean retry) { pictures++; return art.make(it, retry); }
+                public void tidy(List<WatchItem> picks) { pictures++; art.tidy(picks); }
+            };
+            return e;
+        }
+        String counts() { return reads + " " + lookups + " " + pictures; }
     }
 
     static String savedText(CwRowTest.FakeStore st) {

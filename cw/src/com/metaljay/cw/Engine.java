@@ -92,26 +92,35 @@ public final class Engine {
     }
 
     /**
+     * The state of Amazon's saved row, before anything is built from it: the columns, the row itself
+     * (put back under its tag if an earlier run left it without one) and the setup check.
+     */
+    public static SetupCheck.Result look(Store store, Signal signal) throws Exception {
+        // The columns are checked before the row is read: a renamed column would make the read itself fail
+        Map<String, List<String>> schema = store.schema();
+        boolean schemaOk = SetupCheck.schemaProblem(schema) == null;
+        List<Store.Record> rows = schemaOk ? store.continueRows() : Collections.<Store.Record>emptyList();
+        if (schemaOk && rows.isEmpty()) {
+            // A run that died between taking the tag out and putting it back leaves the row without
+            // its tag, so it would look missing for good. If exactly one saved channel is the
+            // Continue watching row and already holds refs of ours, put its tag back and carry on with it.
+            Store.Record orphan = untaggedRow(store);
+            if (orphan != null) {
+                store.retag(orphan.id);
+                rows = Collections.singletonList(orphan);
+            }
+        }
+        return SetupCheck.check(schema, rows, signal.receiverPresent());
+    }
+
+    /**
      * @param picks the titles to show, newest first (empty to clear our cards)
      * @return what happened; nothing is written unless the setup check passes
      */
     public static Result run(Store store, Signal signal, Ids ids, List<WatchItem> picks, long now) {
         try {
-            // The columns are checked before the row is read: a renamed column would make the read itself fail
-            Map<String, List<String>> schema = store.schema();
-            boolean schemaOk = SetupCheck.schemaProblem(schema) == null;
-            List<Store.Record> rows = schemaOk ? store.continueRows() : Collections.<Store.Record>emptyList();
-            if (schemaOk && rows.isEmpty()) {
-                // A run that died between taking the tag out and putting it back leaves the row without
-                // its tag, so it would look missing for good. If exactly one saved channel is the
-                // Continue watching row and already holds refs of ours, put its tag back and carry on with it.
-                Store.Record orphan = untaggedRow(store);
-                if (orphan != null) {
-                    store.retag(orphan.id);
-                    rows = Collections.singletonList(orphan);
-                }
-            }
-            SetupCheck.Result chk = SetupCheck.check(schema, rows, signal.receiverPresent());
+            // Looked at again here, even when the caller already has: this is what the write is built from
+            SetupCheck.Result chk = look(store, signal);
             if (chk.rowMissing) {
                 // Nothing of ours to show (the master switch is off, or nothing was watched): there is
                 // nothing to put back, so don't prompt Amazon at all.

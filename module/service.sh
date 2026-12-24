@@ -21,7 +21,8 @@
 #    - Continue Watching: runs the root helper cw.dex once, and logs one line, when something can have
 #      changed: the app asked (a file called "cw_request": the screen went off or on, a card was removed,
 #      a setting changed), a covered app's history changed (every 15 seconds, mode b), Amazon's saved row
-#      changed, or a picture is due to be retried. It only runs while the home screen is not showing
+#      changed, or a picture is due to be retried. A run that can wait is put off for a few minutes at most
+#      while swap is nearly full or an app has just been switched. It only runs while the home screen is not showing
 #      (see cw_home_showing). The app also writes the screen state to a file called "screen", so this
 #      script never has to ask the system whether the screen is on; and the settings are read again
 #      only when their file changes (prefs_refresh).
@@ -1107,10 +1108,16 @@ CW_HOME_DB=/data/data/com.amazon.tv.launcher/databases/mbcache.db   # Amazon's c
 CW_STAMP=""        # its dates and sizes after our last run
 CW_LAST=""         # how our last run ended: ok, waiting or error
 CW_LAST_RUN=0      # the tick of our last run
-CW_WATCH=0         # 1: the retries for a missing row have run out; look at Amazon's files once a minute
+CW_WATCH=0         # 1: the row is missing; look at Amazon's files once a minute
+CW_MISS=0          # runs that found the row missing since the last good one (spaces the watch's runs out)
 CW_ART_AT=0        # the tick at which a picture waiting for a retry is due (0: none)
 CW_HELD=0          # the tick at which a due run was first held back by the home screen (0: not held)
-CW_TRIES=0         # runs in a row that found the row missing or failed
+CW_TRIES=0         # runs in a row that failed
+CW_QUIET=0         # seconds a due run has been held for low swap or an app switch (at most CW_QUIET_MAX)
+CW_QUIET_AT=""     # the tick of the last look that held it for that ("" when the last look didn't)
+CW_QUIET_MAX=180   # after this long it runs anyway
+CW_SWITCH_AT=-15   # the tick of the last app switch
+CW_MEMINFO=/proc/meminfo
 CW_JOURNAL_SAID=0  # 1: the "journal files missing" hold has been logged (once per stretch)
 CW_TIMEOUT_OK=""   # "": not probed yet; 1: this busybox has a usable timeout; 0: it has not
 CW_LIMIT=180       # seconds a helper run may take before it is killed
@@ -1122,6 +1129,7 @@ CW_LAST_TITLE=-60  # the tick of the last "title" run
 CW_LAST_WIPE=-60   # the tick of the last "wipe" run (at most one a minute)
 CW_EV_WIPE=/data/adb/stremio_voice_cw_wipe       # exists: Amazon threw our row away (written by the event reader; root's own folder, like the keyboard's)
 CW_EV_LEFT=/data/adb/stremio_voice_cw_left       # exists: the home screen went behind another app
+CW_EV_SWITCH=/data/adb/stremio_voice_cw_switch   # exists: some app went behind another (a moment to leave the stick alone)
 CW_EV_LCPID=/data/adb/stremio_voice_cw_lc.pid    # the event reader's logcat, so it can be stopped
 CW_READER=""       # pid of the event reader (the loop reading logcat); empty when none
 CW_EV_NEXT=0       # the earliest tick at which the event reader may be started again
@@ -1132,15 +1140,15 @@ CW_EV_OFF=0        # 1: the reader is going for the memory log only (Continue Wa
 # Marks the row as due. The reason decides how soon to look at the home screen again.
 # Reasons: boot, sleep, wake, remove, switch, minute, title, refresh, art, stamp, wipe, left.
 cw_due() {
-    # The last run found Amazon's row missing and is still retrying (or is watching Amazon's files): a
-    # new title or a moved position is no reason to start over. The retry, or the watch, reads all the
-    # history when it runs, so nothing is lost. (Found on the stick: a title watched about once a minute
-    # restarted the count each time and the helper ran every ~35 seconds for 18 minutes.) Sleep, wake,
-    # switch, remove and the rest still start the count afresh.
+    # The last run found Amazon's row missing and Amazon's files are being watched: a new title or a moved
+    # position is no reason to run. The run that follows reads all the history, so nothing is lost. (Found
+    # on the stick: a title watched about once a minute made the helper run every ~35 seconds for 18
+    # minutes.) Sleep, wake, switch, remove and the rest still run.
     if [ "$CW_LAST" = waiting ]; then
         case "$1" in title|minute|wipe) return 0 ;; esac
     fi
-    [ "$1" = stamp ] || CW_WATCH=0   # anything but a change of Amazon's files starts the count for a missing row afresh
+    [ "$1" = stamp ] || CW_WATCH=0   # anything but a change of Amazon's files: the run itself says whether to watch again
+    case "$1" in sleep|wake|switch|remove) CW_MISS=0 ;; esac   # and these start the watch's spacing afresh
     CW_DUE=1
     CW_REASON=$1
     CW_NEXT=0
@@ -1202,8 +1210,8 @@ cw_fingerprint() {
 
 # Every 15 seconds, in mode b only: did a covered app save its history since the last look?
 #  - a different title or episode: the card should change soon (a "title" run, at most one a minute);
-#  - only the position moved: "minutes left" is refreshed once 5 minutes have passed since the last
-#    helper run (a "minute" run).
+#  - only the position moved: "minutes left" is refreshed once 15 minutes have passed since the last
+#    helper run (a "minute" run), and not while the screen is off (the sleep and wake runs read it all).
 # The first look only records. A history file saved in the same second as a look is seen at its next save.
 cw_history_check() {
     # (the settings kept by prefs_refresh, which runs just before cw_tick each second: no copy of the shell)
@@ -1224,9 +1232,12 @@ cw_history_check() {
     if [ -n "$CW_FP_NEW" ] && [ $((CW_TICK - CW_LAST_TITLE)) -ge 60 ]; then
         CW_FP=$CW_FP_NEW; CW_FP_NEW=""; CW_POS_MOVED=0; CW_LAST_TITLE=$CW_TICK
         cw_due title
-    elif [ "$CW_POS_MOVED" = 1 ] && [ $((CW_TICK - CW_LAST_RUN)) -ge 300 ]; then
-        CW_POS_MOVED=0
-        cw_due minute
+    elif [ "$CW_POS_MOVED" = 1 ] && [ $((CW_TICK - CW_LAST_RUN)) -ge 900 ]; then
+        cw_read_screen
+        if [ "$CW_SCREEN" != off ]; then
+            CW_POS_MOVED=0
+            cw_due minute
+        fi
     fi
 }
 
@@ -1273,6 +1284,22 @@ cw_own() {
     done
 }
 
+# Is this a bad moment to start the helper (it takes 100-150 MB)? Yes for 15 seconds after an app
+# switch, or with free swap under 5% of all swap (where Fire OS starts closing apps). No swap, or
+# nothing readable: no. Only the shell's own "read" is used.
+cw_busy() {
+    [ $((CW_TICK - CW_SWITCH_AT)) -lt 15 ] && return 0
+    _cw_st=""; _cw_sf=""
+    [ -r "$CW_MEMINFO" ] || return 1
+    while read -r _cw_k _cw_v _cw_rest; do
+        case "$_cw_k" in SwapTotal:) _cw_st=$_cw_v ;; SwapFree:) _cw_sf=$_cw_v ;; esac
+        [ -n "$_cw_st" ] && [ -n "$_cw_sf" ] && break
+    done < "$CW_MEMINFO"
+    case "$_cw_st" in ""|*[!0-9]*) return 1 ;; esac
+    case "$_cw_sf" in ""|*[!0-9]*) return 1 ;; esac
+    [ "$_cw_st" -gt 0 ] && [ $((_cw_sf * 20)) -lt "$_cw_st" ]
+}
+
 # Runs the helper once if it is due and the home screen allows it.
 cw_maybe_run() {
     [ "$CW_DUE" = 1 ] || return 0
@@ -1282,12 +1309,27 @@ cw_maybe_run() {
         # hold it until the home screen next goes to the background: look again every 10 seconds (2 for
         # a sleep or a removal, which come as the screen goes off), every 30 after two minutes of waiting
         [ "$CW_HELD" -gt 0 ] || CW_HELD=$CW_TICK
+        CW_QUIET_AT=""   # waiting for the home screen doesn't count towards CW_QUIET_MAX
         case "$CW_REASON" in sleep|remove) _cw_gap=2 ;; *) _cw_gap=10 ;; esac
         [ $((CW_TICK - CW_HELD)) -ge 120 ] && _cw_gap=30
         CW_NEXT=$((CW_TICK + _cw_gap))
         return 0
     fi
     CW_HELD=0
+    # A run that can wait (screen on) is held for a quieter moment, but no longer than CW_QUIET_MAX in all.
+    # A new request doesn't start that count again. The home screen is looked at again after every hold.
+    case "$CW_REASON" in
+        wipe|left|title|minute|refresh|stamp|art)
+            if [ "$CW_SCREEN" = on ] && cw_busy; then
+                [ -n "$CW_QUIET_AT" ] && CW_QUIET=$((CW_QUIET + CW_TICK - CW_QUIET_AT))
+                CW_QUIET_AT=$CW_TICK
+                if [ "$CW_QUIET" -lt "$CW_QUIET_MAX" ]; then
+                    CW_NEXT=$((CW_TICK + 10))
+                    return 0
+                fi
+            fi ;;
+    esac
+    CW_QUIET_AT=""
     # Only when Amazon's home screen app is running and its two journal files exist. If they are
     # missing, opening the cache as root would create them itself (with the wrong owner and SELinux
     # label), and Amazon's own app then can't use them. Look again in 30 seconds; say so once.
@@ -1298,6 +1340,7 @@ cw_maybe_run() {
         return 0
     fi
     CW_JOURNAL_SAID=0
+    CW_QUIET=0
     cw_own
     # A time limit, so a slow network can't stall the loop that keeps the voice button working.
     # (Probed once: if this busybox has no usable "timeout", run without one and say so.)
@@ -1347,32 +1390,25 @@ cw_maybe_run() {
             # while): nothing was written. Look again in 10 seconds; not a failure, so no retry count.
             CW_NEXT=$((CW_TICK + 10))
             ;;
-        *"state=waiting"*|*"state=error"*)
-            # The row was missing (Amazon is downloading it again, which can take a long while after it
-            # dropped the row in the night) or something failed. Try again after 30 seconds (four times),
-            # then 1, 2, 4, 8 and 16 minutes: nine retries in about half an hour. A failure ("error") is
-            # retried only three times. After that, a "missing" row is only looked at again when Amazon's
-            # cache files change (cw_watch_check); an error waits for the 30-minute check. The next
-            # sleep, wake or other request starts the count afresh.
-            case "$_cw_out" in *"state=waiting"*) CW_LAST=waiting ;; *) CW_LAST=error ;; esac
+        *"state=waiting"*)
+            # The row is missing (Amazon is downloading it again, which can take a long while after it
+            # dropped the row in the night). Timed retries never helped: it comes back when Amazon's cache
+            # files change, so watch those (cw_watch_check), further apart each time it is still missing.
+            CW_LAST=waiting
+            CW_DUE=0
+            CW_TRIES=0
+            CW_WATCH=1
+            CW_MISS=$((CW_MISS + 1))
+            ;;
+        *"state=error"*)
+            # Something failed: try again after 30 seconds, three times. After that it waits for the
+            # 30-minute check. The next sleep, wake or other request starts the count afresh.
+            CW_LAST=error
             CW_TRIES=$((CW_TRIES + 1))
-            _cw_max=4
-            if [ "$CW_LAST" = waiting ]; then
-                _cw_max=10
-                # Asleep (the app says the screen is off): one retry, then only watch Amazon's files.
-                # Last night every one of these retries found the row still missing; it came back only
-                # when Amazon's files changed.
-                cw_read_screen
-                [ "$CW_SCREEN" = off ] && _cw_max=2
-            fi
-            if [ "$CW_TRIES" -lt "$_cw_max" ] && [ "$CW_WATCH" = 0 ]; then
-                case "$CW_TRIES" in
-                    1|2|3|4) _cw_gap=30 ;; 5) _cw_gap=60 ;; 6) _cw_gap=120 ;; 7) _cw_gap=240 ;; 8) _cw_gap=480 ;; *) _cw_gap=960 ;;
-                esac
-                CW_NEXT=$((CW_TICK + _cw_gap))
+            if [ "$CW_TRIES" -lt 4 ] && [ "$CW_WATCH" = 0 ]; then
+                CW_NEXT=$((CW_TICK + 30))
             else
                 CW_DUE=0; CW_TRIES=0
-                [ "$CW_LAST" = waiting ] && CW_WATCH=1
             fi
             ;;
         *)
@@ -1381,6 +1417,8 @@ cw_maybe_run() {
             CW_WATCH=0
             CW_DUE=0
             CW_TRIES=0
+            CW_MISS=0
+            case "$_cw_out" in *"state=on"*) CW_POS_MOVED=0 ;; esac   # it read the positions too
             ;;
     esac
 }
@@ -1400,20 +1438,24 @@ cw_refresh_check() {
     fi
 }
 
-# Every minute, once the retries for a missing row have run out: run again only if Amazon's cache
-# files have changed since (it is probably downloading the row), and not within 5 minutes of the last
-# run (in case our own change is what makes Amazon write).
+# Every minute, while the row is missing: run again only if Amazon's cache files have changed since (it
+# is probably downloading the row), and not within 5 minutes of the last run (in case our own change is
+# what makes Amazon write). Each run that still finds it missing doubles that: 5, 10, 20, then 30 minutes.
 cw_watch_check() {
     [ "$CW_WATCH" = 1 ] || return 0
-    [ $((CW_TICK - CW_LAST_RUN)) -ge 300 ] || return 0
+    case "$CW_MISS" in 0|1) _cw_gap=300 ;; 2) _cw_gap=600 ;; 3) _cw_gap=1200 ;; *) _cw_gap=1800 ;; esac
+    [ $((CW_TICK - CW_LAST_RUN)) -ge "$_cw_gap" ] || return 0
     [ "$(cw_cache_stamp)" != "$CW_STAMP" ] && cw_due stamp
 }
 
 # What one line from the event reader's logcat is: wipe (Amazon removed the objects tagged cw/home from its
 # cache), left (the home screen app was paused: something else came to the front) or nothing. The answer is
-# left in CW_EV_KIND. The tag list can hold several tags; only the exact element cw/home counts (not cw/prime_video).
+# left in CW_EV_KIND. CW_EV_SWITCHED is 1 for any app pausing (the home screen's too). The tag list can hold
+# several tags; only the exact element cw/home counts (not cw/prime_video).
 cw_event_of() {
     CW_EV_KIND=""
+    CW_EV_SWITCHED=0
+    case "$1" in *wm_pause_activity*) CW_EV_SWITCHED=1 ;; esac
     case "$1" in
         *MediaBrowseCacheContext*"Removing all objects with tags: ["*)
             case "$1" in
@@ -1431,6 +1473,7 @@ cw_reader_loop() {
             wipe) : > "$CW_EV_WIPE" ;;
             left) : > "$CW_EV_LEFT" ;;
         esac
+        [ "$CW_EV_SWITCHED" = 1 ] && : > "$CW_EV_SWITCH"
         ml_event "$_cr_l"   # the memory log's own lines; nothing when it is off
     done
 }
@@ -1447,7 +1490,7 @@ cw_is_logcat() {
 # Never clears the system log.
 cw_reader_start() {
     command -v logcat >/dev/null 2>&1 || return 1
-    rm -f "$CW_EV_WIPE" "$CW_EV_LEFT" "$CW_EV_LCPID"
+    rm -f "$CW_EV_WIPE" "$CW_EV_LEFT" "$CW_EV_SWITCH" "$CW_EV_LCPID"
     { logcat -v time -b main,events -T 1 -s MediaBrowseCacheContext:I wm_pause_activity:I $ML_TAGS 2>/dev/null & echo $! > "$CW_EV_LCPID"; wait; } | cw_reader_loop &
     CW_READER=$!
     return 0
@@ -1463,7 +1506,7 @@ cw_reader_stop() {
     esac
     [ -n "$CW_READER" ] && kill "$CW_READER" 2>/dev/null
     CW_READER=""
-    rm -f "$CW_EV_LCPID" "$CW_EV_WIPE" "$CW_EV_LEFT"
+    rm -f "$CW_EV_LCPID" "$CW_EV_WIPE" "$CW_EV_LEFT" "$CW_EV_SWITCH"
 }
 
 # Every second: keeps the event reader going while Continue Watching or the memory log is on, then, with
@@ -1479,7 +1522,7 @@ cw_events_tick() {
     _ce_cw=1
     { [ "$PV_MASTER" = 0 ] || [ ! -f "$CW_DEX" ]; } && _ce_cw=0
     if [ "$_ce_cw" = 0 ] && [ "$ML_ON" != 1 ]; then
-        if [ -n "$CW_READER" ] || [ -e "$CW_EV_WIPE" ] || [ -e "$CW_EV_LEFT" ]; then cw_reader_stop; fi
+        if [ -n "$CW_READER" ] || [ -e "$CW_EV_WIPE" ] || [ -e "$CW_EV_LEFT" ] || [ -e "$CW_EV_SWITCH" ]; then cw_reader_stop; fi
         return 0
     fi
     # The reader has died (kill -0 is the shell's own): clean up after it, try again in 10 seconds.
@@ -1500,8 +1543,14 @@ cw_events_tick() {
     if [ "$_ce_cw" = 0 ] || [ "$CW_EV_OFF" = 1 ]; then
         CW_EV_OFF=0
         [ "$_ce_cw" = 0 ] && CW_EV_OFF=1
-        if [ -e "$CW_EV_WIPE" ] || [ -e "$CW_EV_LEFT" ]; then rm -f "$CW_EV_WIPE" "$CW_EV_LEFT"; fi
+        if [ -e "$CW_EV_WIPE" ] || [ -e "$CW_EV_LEFT" ] || [ -e "$CW_EV_SWITCH" ]; then rm -f "$CW_EV_WIPE" "$CW_EV_LEFT" "$CW_EV_SWITCH"; fi
         return 0
+    fi
+    # An app switch: remembered so that a run that can wait is not started on top of it (cw_busy). The
+    # line logcat replays when the reader starts is not one.
+    if [ -e "$CW_EV_SWITCH" ]; then
+        rm -f "$CW_EV_SWITCH"
+        [ "$CW_TICK" -ge "$CW_EV_IGNORE" ] && CW_SWITCH_AT=$CW_TICK
     fi
     [ -e "$CW_EV_WIPE" ] || [ -e "$CW_EV_LEFT" ] || return 0
     if [ "$CW_TICK" -lt "$CW_EV_IGNORE" ]; then rm -f "$CW_EV_WIPE" "$CW_EV_LEFT"; return 0; fi

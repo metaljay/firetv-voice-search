@@ -62,6 +62,15 @@ public final class Runner {
         Config cfg = Config.parse(readText(e.prefs));
         boolean master = cfg.master() && !e.clear;
 
+        // The row first: when there is nowhere to put cards, don't read any history, look anything up or draw
+        if (master) {
+            Outcome early = early(e);
+            if (early != null) {
+                writeStatus(e, early);
+                return early;
+            }
+        }
+
         Map<String, Long> removed = readRemoved(new File(e.cwDir, "removed.json"), e.now);
         List<WatchItem> items = new ArrayList<WatchItem>();
         StringBuilder notes = new StringBuilder();
@@ -177,6 +186,44 @@ public final class Runner {
         }
         writeStatus(e, out);
         return out;
+    }
+
+    /**
+     * The answer when a full run could not write anyway: the setup check says paused, or the row is
+     * missing and there are saved cards to put back (Amazon is prompted to download it). Null: carry on.
+     * The card index is left as it is.
+     */
+    private static Outcome early(Env e) {
+        Outcome out = new Outcome();
+        try {
+            SetupCheck.Result chk = Engine.look(e.store, e.signal);
+            if (chk.ok) return null;
+            if (chk.rowMissing) {
+                // nothing saved to put back: the full run decides whether there is anything to show
+                if (!hasSavedCards(new File(e.cwDir, "cards.json"))) return null;
+                e.signal.send();
+                out.state = "waiting";
+            } else {
+                out.state = "paused";
+            }
+            out.reason = chk.reason;
+        } catch (Exception ex) {
+            return null;   // the full run meets the same fault and reports it
+        }
+        return out;
+    }
+
+    /** Does the saved card index hold at least one card? A missing or unreadable one holds none. */
+    private static boolean hasSavedCards(File f) {
+        String text = readText(f);
+        if (text == null) return false;
+        try {
+            Map<String, Object> root = Json.map(Json.parse(text));
+            Map<String, Object> cards = root == null ? null : Json.map(root.get("cards"));
+            return cards != null && !cards.isEmpty();
+        } catch (RuntimeException ex) {
+            return false;
+        }
     }
 
     private static boolean wanted(Env e, Config cfg, boolean master, String app) {

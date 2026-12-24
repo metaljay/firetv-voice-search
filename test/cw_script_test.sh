@@ -64,7 +64,7 @@ eval "$(extract cw_history_changed)"; eval "$(extract cw_fingerprint)"; eval "$(
 eval "$(extract cw_read_screen)"; eval "$(extract cw_home_showing)"
 eval "$(extract cw_own)"
 eval "$(extract cw_cache_stamp)"; eval "$(extract cw_refresh_check)"; eval "$(extract cw_watch_check)"
-eval "$(extract cw_maybe_run)"
+eval "$(extract cw_busy)"; eval "$(extract cw_maybe_run)"
 eval "$(extract cw_tick)"
 eval "$(extract cw_event_of)"; eval "$(extract cw_reader_loop)"; eval "$(extract cw_is_logcat)"; eval "$(extract cw_reader_stop)"; eval "$(extract cw_events_tick)"
 cw_reader_start_real=$(extract cw_reader_start)
@@ -72,11 +72,11 @@ for f in cw_event_of cw_reader_loop cw_is_logcat cw_reader_start cw_reader_stop 
     [ -n "$(extract $f)" ] || { echo "FAIL could not find $f in service.sh"; exit 1; }
 done
 # The event reader's files, and a stand-in for the reader itself (any live process will do for the "is it alive" check)
-CW_EV_WIPE="$TMP/ev_wipe"; CW_EV_LEFT="$TMP/ev_left"; CW_EV_LCPID="$TMP/ev_lc.pid"; CW_READER=""; CW_EV_NEXT=0; CW_EV_IGNORE=0; CW_EV_SAID=0; CW_LAST_WIPE=-60
+CW_EV_WIPE="$TMP/ev_wipe"; CW_EV_LEFT="$TMP/ev_left"; CW_EV_LCPID="$TMP/ev_lc.pid"; CW_EV_SWITCH="$TMP/ev_switch"; CW_READER=""; CW_EV_NEXT=0; CW_EV_IGNORE=0; CW_EV_SAID=0; CW_LAST_WIPE=-60
 STARTS=0
 FAKES=""
 cw_reader_start() { STARTS=$((STARTS + 1)); sleep 300 >/dev/null 2>&1 & CW_READER=$!; FAKES="$FAKES $!"; return 0; }
-for f in cw_due cw_take_request cw_history_changed cw_fingerprint cw_history_check cw_read_screen cw_home_showing cw_own cw_cache_stamp cw_refresh_check cw_watch_check cw_maybe_run cw_tick; do
+for f in cw_due cw_take_request cw_history_changed cw_fingerprint cw_history_check cw_read_screen cw_home_showing cw_own cw_cache_stamp cw_refresh_check cw_watch_check cw_busy cw_maybe_run cw_tick; do
     [ -n "$(extract $f)" ] || { echo "FAIL could not find $f in service.sh"; exit 1; }
 done
 CACHE=a   # Amazon's cache files' dates, as the script sees them
@@ -84,6 +84,8 @@ real_cache_stamp=$(extract cw_cache_stamp)
 cw_cache_stamp() { echo "$CACHE"; }
 
 CW_TICK=0; CW_DUE=0; CW_REASON=""; CW_NEXT=0; CW_TRIES=0; CW_HELD=0; CW_FP=""; CW_FP_NEW=""; CW_POS_MOVED=0; CW_LAST_TITLE=-60; CW_STAMP=a; CW_LAST=ok; CW_WATCH=0; CW_ART_AT=0; CW_LAST_RUN=0; CW_JOURNAL_SAID=0; CW_TIMEOUT_OK=""; CW_LIMIT=180
+CW_MISS=0; CW_QUIET=0; CW_QUIET_AT=""; CW_QUIET_MAX=180; CW_SWITCH_AT=-15
+CW_MEMINFO="$TMP/cw_meminfo"   # not there: nothing is held for swap until a test makes it
 
 # --- the app's request file
 echo "sleep" > "$UPD/cw_request"
@@ -167,10 +169,12 @@ cw_history_check
 check "history: file unchanged since the look: nothing" 0 "$CW_DUE"
 saved; moved 650000; CW_TICK=1015; cw_history_check
 check "history: only the position moved, 15 s after the last run: not due" "0 1" "$CW_DUE $CW_POS_MOVED"
-CW_TICK=1285; cw_history_check
-check "history: still within 5 minutes of the last run: not due" 0 "$CW_DUE"
 CW_TICK=1300; cw_history_check
-check "history: 5 minutes since the last run: a minute run" "1 minute 0" "$CW_DUE $CW_REASON $CW_POS_MOVED"
+check "history: 5 minutes since the last run is no longer enough" 0 "$CW_DUE"
+CW_TICK=1899; cw_history_check
+check "history: 899 s since the last run: not due" "0 1" "$CW_DUE $CW_POS_MOVED"
+CW_TICK=1900; cw_history_check
+check "history: 900 s since the last run: a minute run" "1 minute 0" "$CW_DUE $CW_REASON $CW_POS_MOVED"
 CW_DUE=0; cw_history_check
 check "history: and not asked for again" 0 "$CW_DUE"
 
@@ -191,6 +195,17 @@ check "history: and then not again" 0 "$CW_DUE"
 reset_hist; cw_history_check; saved; next_episode; moved 700000; CW_LAST_RUN=0; CW_TICK=1015; cw_history_check
 check "history: a title and a position change together: one ask" "1 title 0" "$CW_DUE $CW_REASON $CW_POS_MOVED"
 prev_episode; moved 600000
+
+# --- with the screen off no minute run is asked for (the sleep and wake runs read everything); titles still are
+reset_hist; cw_history_check; saved; moved 650000; echo off > "$UPD/screen"; CW_TICK=1900; cw_history_check
+check "history, screen off: no minute run, the change stays noted" "0 1" "$CW_DUE $CW_POS_MOVED"
+CW_TICK=5000; cw_history_check
+check "history, screen off: still none much later" "0 1" "$CW_DUE $CW_POS_MOVED"
+echo on > "$UPD/screen"; CW_TICK=5015; cw_history_check
+check "history, screen on again: the noted change is asked for" "1 minute 0" "$CW_DUE $CW_REASON $CW_POS_MOVED"
+reset_hist; cw_history_check; saved; next_episode; echo off > "$UPD/screen"; CW_TICK=1015; cw_history_check
+check "history, screen off: a different episode is still a title run" "1 title" "$CW_DUE $CW_REASON"
+prev_episode; moved 600000; rm -f "$UPD/screen"
 
 # --- Nuvio's and TiviMate's files: noticed by date (no new program), told apart by size
 CW_STREMIO="$TMP/core.xml"
@@ -231,8 +246,8 @@ printf 'one more title' > "$CW_NUVIO"; saved; CW_TICK=1030; cw_history_check
 check "files: Nuvio grew (a new title): a title run" "1 title" "$CW_DUE $CW_REASON"
 reset_hist; printf 'one' > "$CW_NUVIO"; cw_history_check; printf 'two' > "$CW_NUVIO"; saved; CW_TICK=1015; cw_history_check
 check "files: Nuvio saved at the same size (a position): only noted" "0 1" "$CW_DUE $CW_POS_MOVED"
-CW_TICK=1300; cw_history_check
-check "files: and 5 minutes after the last run: a minute run" "1 minute" "$CW_DUE $CW_REASON"
+CW_TICK=1900; cw_history_check
+check "files: and 15 minutes after the last run: a minute run" "1 minute" "$CW_DUE $CW_REASON"
 rm -f "$CW_NUVIO"
 # WuPlay's file and SmartTube's per-account files (the glob, no program)
 old_look; check "files: WuPlay's file not there: nothing" 1 "$(cw_history_changed; echo $?)"
@@ -320,106 +335,114 @@ unset -f stat
 cw_cache_stamp() { echo "$CACHE"; }
 CW_HOME_DB="$TMP/home/mbcache.db"   # back to the folder with all three files
 
-# --- the row missing: tries after 30 s four times, then 1, 2, 4, 8 and 16 minutes (nine retries), then
-# only when Amazon's cache files change
-CW_TICK=0; CW_DUE=0; CW_NEXT=0; CW_WATCH=0; CW_STAMP=a; CACHE=a; : > "$RUNSF"; OUT="cw: state=waiting cards=0 wrote=0 reason=the row isn't saved right now wall=500ms"
+# --- the row missing: one run, then no timed retries: only when Amazon's cache files change, at most after
+# 5 minutes, then 10, 20 and 30 while runs keep finding it missing
+minutes() { _m=0; while [ "$_m" -lt "$1" ]; do CW_TICK=$((CW_TICK / 60 * 60 + 59)); cw_tick; _m=$((_m + 1)); done; }
+WAITING="cw: state=waiting cards=0 wrote=0 reason=the row isn't saved right now wall=500ms"
+GOOD="cw: state=on cards=3 wrote=1 wall=900ms cpu=500ms peak=40000kB"
+CW_TICK=0; CW_DUE=0; CW_NEXT=0; CW_WATCH=0; CW_MISS=0; CW_STAMP=a; CACHE=a; : > "$RUNSF"; OUT=$WAITING
 cw_due sleep
 cw_tick
 check "waiting: ran once" 1 "$(runs)"
-check "waiting: still due" 1 "$CW_DUE"
-gaps=""
-n=0
-while [ "$CW_DUE" = 1 ] && [ "$n" -lt 40 ]; do
-    gaps="$gaps $((CW_NEXT - CW_TICK))"
-    CW_TICK=$((CW_NEXT - 1)); cw_tick; n=$((n + 1))
-done
-check "waiting: the gaps between tries" " 30 30 30 30 60 120 240 480 960" "$gaps"
-check "waiting: the first run plus nine retries" 10 "$(runs)"
-check "waiting: then no longer due, and watching Amazon's files" "0 1" "$CW_DUE $CW_WATCH"
-last=$(runs)
-CW_TICK=$((CW_TICK / 60 * 60 + 59)); cw_tick
-n=0; while [ "$n" -lt 5 ]; do CW_TICK=$((CW_TICK + 59)); CW_TICK=$((CW_TICK / 60 * 60 + 59)); cw_tick; n=$((n + 1)); done
-check "waiting: Amazon's files unchanged: no run in five minutes" "$last" "$(runs)"
-CACHE=b
-CW_TICK=$((CW_TICK / 60 * 60 + 59)); cw_tick
-check "waiting: a change in Amazon's files: one run" $((last + 1)) "$(runs)"
+check "waiting: not due again, watching Amazon's files, no retry count" "0 1 0 1" "$CW_DUE $CW_WATCH $CW_TRIES $CW_MISS"
+minutes 40
+check "waiting: Amazon's files unchanged: no run in 40 minutes" 1 "$(runs)"
+CACHE=b; minutes 1
+check "waiting: a change in Amazon's files: one run" 2 "$(runs)"
 check "waiting: with the reason 'stamp'" "[stamp]" "$(tail -n 1 "$LOG" | sed 's/.* \(\[.*\]\)$/\1/')"
-check "waiting: still missing: no new series of retries, still watching" "0 1" "$CW_DUE $CW_WATCH"
-CW_TICK=$((CW_TICK / 60 * 60 + 59)); cw_tick
-check "waiting: nothing more until it changes again" $((last + 1)) "$(runs)"
-minutes() { _m=0; while [ "$_m" -lt "$1" ]; do CW_TICK=$((CW_TICK / 60 * 60 + 59)); cw_tick; _m=$((_m + 1)); done; }
-# the floor: a change in Amazon's files within 5 minutes of the last run waits until 5 minutes have passed
-CACHE=c; minutes 1
-check "waiting: a change a minute after the last run: not yet" $((last + 1)) "$(runs)"
-minutes 5
-check "waiting: ...and run once 5 minutes have passed" $((last + 2)) "$(runs)"
-OUT="cw: state=on cards=3 wrote=1 wall=900ms cpu=500ms peak=40000kB"; CACHE=d; minutes 6
-check "waiting: the row is back: runs, stops watching" "$((last + 3)) 0 ok" "$(runs) $CW_WATCH $CW_LAST"
-OUT="cw: state=waiting cards=0 wrote=0 reason=the row isn't saved right now wall=500ms"
+check "waiting: still missing: still watching, not due" "0 1 2" "$CW_DUE $CW_WATCH $CW_MISS"
+minutes 15
+check "waiting: nothing more until it changes again" 2 "$(runs)"
+# the gaps: a change that keeps coming gives a run after 5, 10, 20, then 30 minutes
+gap_after() { # the seconds from the last run to the next one, with Amazon's files changing every time
+    # (the watch and the run only, a minute at a time from the last run: the 30-minute check is its own test)
+    _from=$CW_LAST_RUN; CW_TICK=$_from; _before=$(runs); _k=0
+    while [ "$(runs)" = "$_before" ] && [ "$_k" -lt 60 ]; do CACHE="$CACHE."; CW_TICK=$((CW_TICK + 60)); cw_watch_check; cw_maybe_run; _k=$((_k + 1)); done
+    GAP=$((CW_TICK - _from))
+}
+CW_TICK=59; CW_DUE=0; CW_MISS=0; CW_WATCH=0; CW_LAST=ok; CACHE=a; CW_STAMP=a; : > "$RUNSF"
+cw_due refresh; cw_tick
+gaps=""; i=0
+while [ "$i" -lt 5 ]; do gap_after; gaps="$gaps $GAP"; i=$((i + 1)); done
+check "waiting: the gaps between watch runs" " 300 600 1200 1800 1800" "$gaps"
+# a wake, a sleep, a switch or a removal starts the spacing afresh; a refresh or a left run doesn't
+for why in wake sleep switch remove; do
+    CW_MISS=4; cw_due "$why"
+    check "waiting: $why resets the spacing" 0 "$CW_MISS"
+done
+for why in refresh left stamp art; do
+    CW_MISS=4; cw_due "$why"
+    check "waiting: $why keeps the spacing" 4 "$CW_MISS"
+done
+CW_DUE=0
+CW_MISS=4; cw_due wake; CW_NEXT=0; cw_tick
+check "waiting: the run after a wake finds it missing: watching again from 5 minutes" "0 1 1" "$CW_DUE $CW_WATCH $CW_MISS"
+gap_after
+check "waiting: ... so the next watch run is after 5 minutes" 300 "$GAP"
+# a good run ends the watch and resets the spacing
+OUT=$GOOD; gap_after
+check "waiting: the row is back: runs, stops watching, spacing reset" "0 ok 0" "$CW_WATCH $CW_LAST $CW_MISS"
+OUT=$WAITING
 cw_due sleep; cw_tick
-check "waiting: a new request starts the retries again" "0 1" "$CW_WATCH $CW_DUE"
-# --- the row missing while a new title is watched about once a minute: the title runs must not start the
-# count again (found on the stick: the helper ran every ~35 s for 18 minutes). Same gaps as above.
+check "waiting: the next time it goes missing the first gap is 5 minutes again" "1 1" "$CW_MISS $CW_WATCH"
+# --- the row missing while a new title is watched about once a minute: no run from a title
 rm -f "$UPD/screen"
 CW_STREMIO="$TMP/core.xml"; CW_HIST_MARK="$TMP/history.mark"; rm -f "$CW_HIST_MARK"; cp "$(dirname "$SERVICE")/../test/fixtures/cw/stremio_core.xml" "$CW_STREMIO"
-CW_TICK=0; CW_DUE=0; CW_NEXT=0; CW_WATCH=0; CW_TRIES=0; CW_LAST=ok; CW_LAST_RUN=0; CW_LAST_TITLE=-60; CW_FP=""; CW_FP_NEW=""; CW_POS_MOVED=0
+CW_TICK=0; CW_DUE=0; CW_NEXT=0; CW_WATCH=0; CW_TRIES=0; CW_MISS=0; CW_LAST=ok; CW_LAST_RUN=0; CW_LAST_TITLE=-60; CW_FP=""; CW_FP_NEW=""; CW_POS_MOVED=0
 CW_STAMP=a; CACHE=a; PV_MODE=b; PV_MASTER=""; : > "$RUNSF"; : > "$LOG"
-OUT="cw: state=waiting cards=0 wrote=0 reason=the row isn't saved right now wall=500ms"
+OUT=$WAITING
 cw_due sleep
-quiet_runs=""; quiet_seen=0; quiet_last=0; flip=0
+flip=0
 while [ "$CW_TICK" -lt 2100 ]; do
     if [ $((CW_TICK % 60)) -eq 0 ] && [ "$CW_TICK" -gt 0 ]; then
         if [ "$flip" = 0 ]; then next_episode; flip=1; else prev_episode; flip=0; fi
         saved
     fi
     cw_tick
-    if [ "$(runs)" -gt "$quiet_seen" ]; then
-        [ "$quiet_last" -gt 0 ] && quiet_runs="$quiet_runs $((CW_TICK - quiet_last))"
-        quiet_last=$CW_TICK; quiet_seen=$(runs)
-    fi
 done
-check "missing row, a new title every minute: the gaps still follow the back-off" " 30 30 30 30 60 120 240 480 960" "$quiet_runs"
-check "missing row, a new title every minute: the first run plus nine retries only" 10 "$(runs)"
+check "missing row, a new title every minute: the one run only" 1 "$(runs)"
 check "missing row, a new title every minute: no run was started by a title" 0 "$(grep -c '\[title\]' "$LOG")"
-check "missing row, a new title every minute: then watching Amazon's files, not due" "0 1" "$CW_DUE $CW_WATCH"
+check "missing row, a new title every minute: watching Amazon's files, not due" "0 1" "$CW_DUE $CW_WATCH"
 cw_due minute
-check "missing row: a position-moved (minute) reason changes nothing either" "0 1 10" "$CW_DUE $CW_WATCH $(runs)"
+check "missing row: a position-moved (minute) reason changes nothing either" "0 1 1" "$CW_DUE $CW_WATCH $(runs)"
 cw_due wake
-check "missing row: a wake request still starts the count afresh" "1 0 0 0" "$CW_DUE $CW_WATCH $CW_TRIES $CW_NEXT"
+check "missing row: a wake request still makes a run" "1 0 0" "$CW_DUE $CW_WATCH $CW_NEXT"
 # with the last run fine, a title still gets its run (the existing behaviour)
 CW_LAST=ok; CW_DUE=0; cw_due title
 check "last run fine: a title reason still makes the helper due" "1 title" "$CW_DUE $CW_REASON"
 CW_LAST=error; CW_DUE=0; cw_due title
 check "last run failed: a title reason still makes the helper due" "1 title" "$CW_DUE $CW_REASON"
 CW_LAST=waiting; CW_DUE=0; CW_WATCH=0
-OUT="cw: state=waiting cards=0 wrote=0 reason=the row isn't saved right now wall=500ms"
-# --- asleep (the app wrote "off"): one retry after 30 s, then only watching Amazon's files, no sooner
-# than 5 minutes after the last run; with the screen on the full schedule stays
+# --- asleep (the app wrote "off"): the same, one run and then only watching
 echo off > "$UPD/screen"
-CW_TICK=0; CW_DUE=0; CW_NEXT=0; CW_WATCH=0; CW_TRIES=0; CW_STAMP=a; CACHE=a; CW_LAST_RUN=0; : > "$RUNSF"; OUT="cw: state=waiting cards=0 wrote=0 reason=the row isn't saved right now wall=500ms"
+CW_TICK=0; CW_DUE=0; CW_NEXT=0; CW_WATCH=0; CW_MISS=0; CW_STAMP=a; CACHE=a; CW_LAST_RUN=0; : > "$RUNSF"; OUT=$WAITING
 cw_due sleep; cw_tick
-check "asleep: first run, due again in 30 s" "1 1 30" "$(runs) $CW_DUE $((CW_NEXT - CW_TICK))"
-CW_TICK=$((CW_NEXT - 1)); cw_tick
-check "asleep: one retry, then watching" "2 0 1" "$(runs) $CW_DUE $CW_WATCH"
+check "asleep: one run, then watching" "1 0 1" "$(runs) $CW_DUE $CW_WATCH"
 minutes 20
-check "asleep: Amazon's files unchanged: nothing for 20 minutes" 2 "$(runs)"
+check "asleep: Amazon's files unchanged: nothing for 20 minutes" 1 "$(runs)"
 CACHE=b; minutes 1
-check "asleep: a change after a long quiet time: one run at once" "3 1 0" "$(runs) $CW_WATCH $CW_DUE"
+check "asleep: a change after a long quiet time: one run at once" "2 1 0" "$(runs) $CW_WATCH $CW_DUE"
 CACHE=c; minutes 1
-check "asleep: another change a minute later: not yet (5 minute floor)" 3 "$(runs)"
-minutes 5
-check "asleep: ...runs once the 5 minutes have passed" "4 1" "$(runs) $CW_WATCH"
+check "asleep: another change a minute later: not yet" 2 "$(runs)"
 minutes 10
-check "asleep: and then nothing" 4 "$(runs)"
+check "asleep: ...runs once the 10 minutes have passed" "3 1" "$(runs) $CW_WATCH"
+minutes 10
+check "asleep: and then nothing" 3 "$(runs)"
 cw_due wake; CW_NEXT=0; cw_tick
-check "asleep: a wake request starts afresh" "5 0" "$(runs) $CW_WATCH"
+check "asleep: a wake request runs" "4 1" "$(runs) $CW_WATCH"
 rm -f "$UPD/screen"
-# a failure is retried only four times
+# a failure is still retried: the run and three more, 30 s apart
 CW_TICK=0; : > "$RUNSF"; OUT="cw: state=error cards=0 wrote=0 reason=boom wall=500ms"
 cw_due sleep
 n=0
-while [ "$CW_DUE" = 1 ] && [ "$n" -lt 40 ]; do CW_TICK=$((CW_NEXT > CW_TICK ? CW_NEXT - 1 : CW_TICK)); cw_tick; n=$((n + 1)); done
+gaps=""
+while [ "$CW_DUE" = 1 ] && [ "$n" -lt 40 ]; do
+    cw_tick
+    if [ "$CW_DUE" = 1 ] && [ "$CW_NEXT" -gt "$CW_TICK" ]; then gaps="$gaps $((CW_NEXT - CW_TICK))"; CW_TICK=$((CW_NEXT - 1)); fi
+    n=$((n + 1))
+done
 check "error: gives up after four tries" 4 "$(runs)"
+check "error: the retries are 30 s apart" " 30 30 30" "$gaps"
 OUT="cw: state=on cards=3 wrote=1 wall=900ms cpu=500ms peak=40000kB"
 OUT="cw: state=paused cards=0 wrote=0 reason=the saved-card table changed wall=500ms"
 cw_due sleep; : > "$RUNSF"; CW_NEXT=0
@@ -764,6 +787,93 @@ check "output: garbage is retried four times, then left to the 30-minute check" 
 TOP="mResumedActivity: ActivityRecord{1 u0 com.amazon.tv.launcher/.ui.HomeActivity_vNext t1}"
 OUT="cw: state=on cards=3 wrote=1 wall=900ms cpu=500ms peak=40000kB"
 kill $CW_READER 2>/dev/null; PV_MASTER=""
+
+# --- a quieter moment: a run that can wait is held on low swap and just after an app switch
+swap() { printf 'MemTotal:        1740000 kB\nSwapTotal:        %s kB\nSwapFree:          %s kB\n' "$1" "$2" > "$CW_MEMINFO"; }
+quiet_start() { # reason: a due run with another app in front, the screen on
+    CW_TICK=1000; CW_DUE=0; CW_NEXT=0; CW_HELD=0; CW_QUIET=0; CW_QUIET_AT=""; CW_SWITCH_AT=-15; CW_LAST=ok; CW_WATCH=0; CW_TRIES=0; CW_ART_AT=0
+    : > "$RUNSF"; rm -f "$CW_EV_WIPE" "$CW_EV_LEFT" "$CW_EV_SWITCH"
+    OUT="cw: state=on cards=3 wrote=1"; TOP="mResumedActivity: ActivityRecord{2 u0 com.stremio.one/.MainActivity t2}"; echo on > "$UPD/screen"
+    cw_due "$1"
+}
+run_until() { while [ "$CW_TICK" -lt "$1" ] && [ "$(runs)" = 0 ]; do CW_TICK=$((CW_TICK + 1)); cw_maybe_run; done; }
+PV_MODE=a; PV_MASTER=1
+for why in wipe left title minute refresh stamp art; do
+    swap 819196 40000; quiet_start $why; cw_maybe_run
+    check "quiet: $why is held on low swap, looked at again in 10 s" "0 1 $((CW_TICK + 10))" "$(runs) $CW_DUE $CW_NEXT"
+done
+for why in boot sleep wake remove switch; do
+    swap 819196 0; quiet_start $why; CW_SWITCH_AT=$CW_TICK; cw_maybe_run
+    check "quiet: $why is never held" 1 "$(runs)"
+done
+swap 819196 40960; quiet_start title; cw_maybe_run
+check "quiet: free swap at 5% or more: not held" 1 "$(runs)"
+swap 819196 40959; quiet_start title; cw_maybe_run
+check "quiet: just under 5%: held" 0 "$(runs)"
+swap 0 0; quiet_start title; cw_maybe_run
+check "quiet: no swap: not held" 1 "$(runs)"
+rm -f "$CW_MEMINFO"; quiet_start title; cw_maybe_run
+check "quiet: nothing to read: not held" 1 "$(runs)"
+printf 'MemTotal: 1 kB\n' > "$CW_MEMINFO"; quiet_start title; cw_maybe_run
+check "quiet: no swap lines: not held" 1 "$(runs)"
+swap 819196 0; quiet_start title; echo off > "$UPD/screen"; cw_maybe_run
+check "quiet: screen off: not held" 1 "$(runs)"
+swap 819196 0; quiet_start title; cw_maybe_run; run_until 2000
+check "quiet: it runs anyway after 180 s" "1 1180" "$(runs) $CW_TICK"
+check "quiet: and the count starts afresh" 0 "$CW_QUIET"
+swap 819196 0; quiet_start title; cw_maybe_run; run_until 1025; swap 819196 500000; run_until 2000
+check "quiet: runs at the next look once the swap is free again" "1 1030" "$(runs) $CW_TICK"
+# a new request while held doesn't start the 180 s again
+swap 819196 0; quiet_start title; cw_maybe_run
+n=0; while [ "$CW_TICK" -lt 2000 ] && [ "$(runs)" = 0 ]; do CW_TICK=$((CW_TICK + 1)); n=$((n + 1)); [ $((n % 50)) = 0 ] && cw_due title; cw_maybe_run; done
+check "quiet: new requests while held don't put it off past 180 s" 1 "$([ "$CW_TICK" -ge 1180 ] && [ "$CW_TICK" -le 1190 ] && echo 1 || echo "$CW_TICK")"
+# waiting for the home screen to go away doesn't count
+swap 819196 0; quiet_start title; cw_maybe_run; run_until 1100
+TOP="mResumedActivity: ActivityRecord{1 u0 com.amazon.tv.launcher/.ui.HomeActivity_vNext t1}"; run_until 1600
+TOP="mResumedActivity: ActivityRecord{2 u0 com.stremio.one/.MainActivity t2}"; _back=$CW_TICK; run_until 2500
+check "quiet: time at the home screen is not counted (about 80 s more once it is away)" 1 "$([ $((CW_TICK - _back)) -ge 80 ] && [ $((CW_TICK - _back)) -le 120 ] && echo 1 || echo "$((CW_TICK - _back))")"
+# the hold ends while the home screen is showing: still not run
+swap 819196 0; quiet_start title; cw_maybe_run
+swap 819196 500000; TOP="mResumedActivity: ActivityRecord{1 u0 com.amazon.tv.launcher/.ui.HomeActivity_vNext t1}"; CW_TICK=1010; cw_maybe_run
+check "quiet: after the hold the home screen is looked at again" "0 1" "$(runs) $CW_DUE"
+# an app switch: held for 15 s after it
+rm -f "$CW_MEMINFO"; quiet_start title; CW_SWITCH_AT=$CW_TICK; cw_maybe_run
+check "quiet: just after an app switch: held" "0 1" "$(runs) $CW_DUE"
+CW_TICK=1014; CW_NEXT=0; cw_maybe_run
+check "quiet: 14 s after: still held" 0 "$(runs)"
+CW_TICK=1015; CW_NEXT=0; cw_maybe_run
+check "quiet: 15 s after: runs" 1 "$(runs)"
+# the event reader marks a switch for any app pausing, and the loop takes note of it
+rm -f "$CW_EV_SWITCH" "$CW_EV_WIPE" "$CW_EV_LEFT"
+printf '%s\n' "12-20 19:41:41.161 I/wm_pause_activity(  641): [0,1,com.stremio.one/.MainActivity,userLeaving=true]" | cw_reader_loop
+check "reader loop: any app pausing marks a switch, not 'left'" "yes no" "$([ -e "$CW_EV_SWITCH" ] && echo yes || echo no) $([ -e "$CW_EV_LEFT" ] && echo yes || echo no)"
+rm -f "$CW_EV_SWITCH"
+printf '%s\n' "12-20 19:41:41.161 I/wm_pause_activity(  641): [0,1,com.amazon.tv.launcher/.ui.HomeActivity_vNext,userLeaving=true]" | cw_reader_loop
+check "reader loop: the home screen pausing marks both" "yes yes" "$([ -e "$CW_EV_SWITCH" ] && echo yes || echo no) $([ -e "$CW_EV_LEFT" ] && echo yes || echo no)"
+rm -f "$CW_EV_SWITCH" "$CW_EV_LEFT"
+printf '%s\n' "$M Removing all objects with tags: [cw/home] from the cache." | cw_reader_loop
+check "reader loop: a wipe line is no switch" no "$([ -e "$CW_EV_SWITCH" ] && echo yes || echo no)"
+_old_reader=$CW_READER; _old_next=$CW_EV_NEXT   # put back below, for the tests that follow
+quiet_start title; CW_DUE=0; CW_EV_IGNORE=0; CW_EV_NEXT=0; CW_READER=""; cw_events_tick
+CW_TICK=1005; : > "$CW_EV_SWITCH"; cw_events_tick
+check "events: a switch is noted and its file used up" "1005 no" "$CW_SWITCH_AT $([ -e "$CW_EV_SWITCH" ] && echo yes || echo no)"
+CW_SWITCH_AT=-15; CW_EV_IGNORE=1008; : > "$CW_EV_SWITCH"; cw_events_tick
+check "events: the line replayed when the reader starts is no switch" "-15" "$CW_SWITCH_AT"
+CW_EV_IGNORE=0; PV_MASTER=0; : > "$CW_EV_SWITCH"; cw_events_tick
+check "events: Continue Watching off: the switch file goes" no "$([ -e "$CW_EV_SWITCH" ] && echo yes || echo no)"
+check "uninstall: removes the switch file" 1 "$(grep -c 'stremio_voice_cw_switch' "$UNINST")"
+[ -n "$CW_READER" ] && kill "$CW_READER" 2>/dev/null; CW_READER=$_old_reader; CW_EV_NEXT=$_old_next
+rm -f "$CW_MEMINFO" "$UPD/screen"; PV_MASTER=""; CW_SWITCH_AT=-15; CW_DUE=0
+
+# --- a good run has read the positions too
+CW_TICK=3000; CW_DUE=0; CW_NEXT=0; TOP="mResumedActivity: ActivityRecord{2 u0 com.stremio.one/.MainActivity t2}"
+OUT="cw: state=on cards=3 wrote=1"; CW_POS_MOVED=1; cw_due sleep; cw_maybe_run
+check "positions: a finished state=on run clears the noted change" 0 "$CW_POS_MOVED"
+for ans in off error waiting held paused; do
+    OUT="cw: state=$ans cards=0 wrote=0"; CW_POS_MOVED=1; CW_LAST=ok; cw_due sleep; CW_NEXT=0; CW_TICK=$((CW_TICK + 1)); cw_maybe_run
+    check "positions: a state=$ans run keeps it" 1 "$CW_POS_MOVED"
+done
+CW_DUE=0; CW_WATCH=0; CW_LAST=ok; CW_POS_MOVED=0; CW_TRIES=0
 
 # --- the memory log
 printf 'MemTotal:        1740000 kB\nMemFree:           50000 kB\nMemAvailable:     268476 kB\nSwapTotal:        819196 kB\nSwapFree:          33320 kB\n' > "$ML_MEMINFO"
