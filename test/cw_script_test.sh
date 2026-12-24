@@ -64,7 +64,15 @@ eval "$(extract cw_history_changed)"; eval "$(extract cw_fingerprint)"; eval "$(
 eval "$(extract cw_read_screen)"; eval "$(extract cw_home_showing)"
 eval "$(extract cw_own)"
 eval "$(extract cw_cache_stamp)"; eval "$(extract cw_refresh_check)"; eval "$(extract cw_watch_check)"
-eval "$(extract cw_busy)"; eval "$(extract cw_maybe_run)"
+eval "$(extract cw_busy)"; eval "$(extract cw_maybe_run | sed '1,/^cw_maybe_run()/s/^cw_maybe_run()/cw_maybe_run_start()/')"
+eval "$(extract cw_run_helper)"; eval "$(extract cw_helper_alive)"; eval "$(extract cw_run_clean)"; eval "$(extract cw_finish)"
+# The helper runs beside the loop. For most cases it answers "at once": the run is waited for and finished
+# in the same call. SLOW=1 (the cases about running beside the loop) leaves it going, as on the stick.
+SLOW=0
+cw_maybe_run() {
+    cw_maybe_run_start
+    if [ "$SLOW" = 0 ] && [ "$CW_RUNNING" = 1 ]; then wait "$CW_RUN_BG"; cw_finish; fi
+}
 eval "$(extract cw_tick)"
 eval "$(extract cw_event_of)"; eval "$(extract cw_reader_loop)"; eval "$(extract cw_is_logcat)"; eval "$(extract cw_reader_stop)"; eval "$(extract cw_events_tick)"
 cw_reader_start_real=$(extract cw_reader_start)
@@ -76,7 +84,7 @@ CW_EV_WIPE="$TMP/ev_wipe"; CW_EV_LEFT="$TMP/ev_left"; CW_EV_LCPID="$TMP/ev_lc.pi
 STARTS=0
 FAKES=""
 cw_reader_start() { STARTS=$((STARTS + 1)); sleep 300 >/dev/null 2>&1 & CW_READER=$!; FAKES="$FAKES $!"; return 0; }
-for f in cw_due cw_take_request cw_history_changed cw_fingerprint cw_history_check cw_read_screen cw_home_showing cw_own cw_cache_stamp cw_refresh_check cw_watch_check cw_busy cw_maybe_run cw_tick; do
+for f in cw_due cw_take_request cw_history_changed cw_fingerprint cw_history_check cw_read_screen cw_home_showing cw_own cw_cache_stamp cw_refresh_check cw_watch_check cw_busy cw_maybe_run cw_run_helper cw_helper_alive cw_run_clean cw_finish cw_tick; do
     [ -n "$(extract $f)" ] || { echo "FAIL could not find $f in service.sh"; exit 1; }
 done
 CACHE=a   # Amazon's cache files' dates, as the script sees them
@@ -86,6 +94,8 @@ cw_cache_stamp() { echo "$CACHE"; }
 CW_TICK=0; CW_DUE=0; CW_REASON=""; CW_NEXT=0; CW_TRIES=0; CW_HELD=0; CW_FP=""; CW_FP_NEW=""; CW_POS_MOVED=0; CW_LAST_TITLE=-60; CW_STAMP=a; CW_LAST=ok; CW_WATCH=0; CW_ART_AT=0; CW_LAST_RUN=0; CW_JOURNAL_SAID=0; CW_TIMEOUT_OK=""; CW_LIMIT=180
 CW_MISS=0; CW_QUIET=0; CW_QUIET_AT=""; CW_QUIET_MAX=180; CW_SWITCH_AT=-15
 CW_MEMINFO="$TMP/cw_meminfo"   # not there: nothing is held for swap until a test makes it
+CW_RUNNING=0; CW_RUN_BG=""; CW_RUN_REASON=""; CW_RUN_TRIES=0; CW_SAVED_IN_RUN=0
+CW_RUN_BASE="$TMP/cw_run"; CW_RUN_OUT="$CW_RUN_BASE.$$"; CW_RUN_PID="$TMP/cw_helper.pid"; CW_PROC="$TMP/hproc"
 
 # --- the app's request file
 echo "sleep" > "$UPD/cw_request"
@@ -874,6 +884,117 @@ for ans in off error waiting held paused; do
     check "positions: a state=$ans run keeps it" 1 "$CW_POS_MOVED"
 done
 CW_DUE=0; CW_WATCH=0; CW_LAST=ok; CW_POS_MOVED=0; CW_TRIES=0
+
+# --- the helper runs beside the loop
+SLOW=1; GATE="$TMP/gate"
+app_process() { echo x >> "$RUNSF"; rm -f "$TMP/made"; : > "$TMP/made"; while [ -e "$GATE" ]; do sleep 1; done; echo "$OUT"; }
+ON="cw: state=on cards=3 wrote=1"
+slow_start() { # reason answer: a run that goes on until slow_end
+    CW_TICK=5000; CW_DUE=0; CW_NEXT=0; CW_HELD=0; CW_TRIES=0; CW_LAST=ok; CW_WATCH=0; CW_MISS=0; CW_ART_AT=0; CW_RUNNING=0; CW_POS_MOVED=0; CW_LAST_RUN=5000; CACHE=a; CW_STAMP=a; CW_QUIET=0; CW_QUIET_AT=""; CW_SWITCH_AT=-15; CW_EV_IGNORE=0; CW_LAST_WIPE=-60
+    : > "$RUNSF"; : > "$LOG"; rm -f "$CW_EV_WIPE" "$CW_EV_LEFT" "$CW_EV_SWITCH" "$UPD/screen" "$UPD/cw_request"
+    TOP="mResumedActivity: ActivityRecord{2 u0 com.stremio.one/.MainActivity t2}"; OUT=$2; : > "$GATE"
+    cw_due "$1"; cw_tick
+}
+ticks() { _n=0; while [ "$_n" -lt "$1" ]; do cw_tick; _n=$((_n + 1)); done; }
+slow_end() { rm -f "$GATE"; wait "$CW_RUN_BG"; cw_tick; }
+answers() { grep -c '^cw: state=' "$LOG"; }
+PV_MODE=a; PV_MASTER=1
+_old_reader=$CW_READER; _old_next=$CW_EV_NEXT; CW_READER=""; CW_EV_NEXT=999999999   # no event reader here; put back below
+slow_start sleep "$ON"
+check "beside: the loop's call comes back while the helper is going" "1 0 0" "$CW_RUNNING $CW_DUE $(answers)"
+ticks 20
+check "beside: the loop carries on, still no answer" "5021 1 0" "$CW_TICK $CW_RUNNING $(answers)"
+cw_due sleep; ticks 5
+check "beside: never two at once" "1 1" "$(runs) $CW_DUE"
+echo remove > "$UPD/cw_request"; cw_tick
+check "beside: the app's request is taken while the helper is going" "1 remove" "$CW_DUE $CW_REASON"
+check "beside: the helper's pid is written down" yes "$([ -s "$CW_RUN_PID" ] && echo yes || echo no)"
+: > "$GATE.x"; rm -f "$GATE"; wait "$CW_RUN_BG"
+check "beside: the answer file is root's alone, and no temporary one is left" "-rw------- 1" "$(ls -l "$CW_RUN_OUT" | cut -c1-10) $(ls "$CW_RUN_BASE".* | wc -l | tr -d ' ')"
+: > "$TMP/usual"
+check "beside: the helper's own files keep their usual mode" "$(ls -l "$TMP/usual" | cut -c1-10)" "$(ls -l "$TMP/made" | cut -c1-10)"
+: > "$GATE"; cw_tick
+check "beside: the answer is logged with the reason that run was started for" "$ON [sleep]" "$(grep '^cw: state=' "$LOG" | head -n 1)"
+check "beside: the request that came in meanwhile is kept, and starts next" "2 1 remove" "$(runs) $CW_RUNNING $CW_RUN_REASON"
+slow_end
+check "beside: its answer too; the files are cleared away" "2 0 0 no no" "$(answers) $CW_RUNNING $CW_DUE $([ -e "$CW_RUN_OUT" ] && echo yes || echo no) $([ -e "$CW_RUN_PID" ] && echo yes || echo no)"
+
+# our own echo
+slow_start sleep "$ON"
+: > "$CW_EV_WIPE"; : > "$CW_EV_LEFT"; CACHE=b; ticks 3
+check "beside: what is caught during a run is left alone" "yes yes 0" "$([ -e "$CW_EV_WIPE" ] && echo yes || echo no) $([ -e "$CW_EV_LEFT" ] && echo yes || echo no) $CW_DUE"
+slow_end; ticks 3
+check "beside: ... and thrown away at the end: our own echo makes nothing due" "no no 0 1" "$([ -e "$CW_EV_WIPE" ] && echo yes || echo no) $([ -e "$CW_EV_LEFT" ] && echo yes || echo no) $CW_DUE $(runs)"
+slow_start sleep "$ON"; : > "$CW_EV_SWITCH"; cw_tick
+check "beside: an app switch during a run is still noted" "$CW_TICK" "$CW_SWITCH_AT"
+slow_end
+
+# the helper gone without an answer
+slow_start sleep "$ON"; sleep 1; kill -9 "$CW_RUN_BG" 2>/dev/null; wait "$CW_RUN_BG" 2>/dev/null; cw_tick
+check "beside: gone without an answer is an error, retried in 30 s" "cw: state=error reason=no usable answer from the helper (nothing) [sleep] error 0 1 1 $((CW_TICK + 30))" "$(tail -n 1 "$LOG") $CW_LAST $CW_RUNNING $CW_DUE $CW_TRIES $CW_NEXT"
+rm -f "$GATE"; sleep 2; CW_DUE=0
+
+# what the other timers do meanwhile
+slow_start sleep "$ON"; CACHE=b; CW_WATCH=1; CW_LAST_RUN=0; cw_watch_check; cw_refresh_check
+check "beside: the watch and the 30-minute check ask for nothing during a run" 0 "$CW_DUE"
+PV_MODE=b; CW_POS_MOVED=1; CW_HIST_MARK="$TMP/history.mark"; old_look; cw_history_check
+check "beside: no minute run is asked for during a run" "0 1" "$CW_DUE $CW_POS_MOVED"
+slow_end
+check "beside: with no save during the run, a good answer clears the noted change" 0 "$CW_POS_MOVED"
+slow_start sleep "$ON"; CW_STREMIO="$TMP/core.xml"; echo x > "$CW_STREMIO"; CW_FP=$(cw_fingerprint); rm -f "$CW_HIST_MARK"; cw_history_check; slow_end
+check "beside: a save during the run is kept for later" 1 "$CW_POS_MOVED"
+PV_MODE=a; CW_POS_MOVED=0
+
+# waiting, held and error, with and without something that came in meanwhile
+MISSING="cw: state=waiting cards=0 wrote=0"
+slow_start sleep "$MISSING"; cw_due title; slow_end
+check "beside: row missing: a title that came in meanwhile is dropped, as any title is then" "0 1 waiting 1" "$CW_DUE $CW_WATCH $CW_LAST $(runs)"
+slow_start title "$MISSING"; echo sleep > "$UPD/cw_request"; cw_tick; : > "$GATE.x"; rm -f "$GATE"; wait "$CW_RUN_BG"; : > "$GATE"; cw_tick
+check "beside: row missing: a sleep that came in meanwhile still runs next" "2 sleep 0" "$(runs) $CW_RUN_REASON $CW_WATCH"
+slow_end
+check "beside: ... and then watches" "0 1 2" "$CW_DUE $CW_WATCH $CW_MISS"
+slow_start title "cw: state=held cards=0 wrote=0"; slow_end
+check "beside: held by the helper: the same run again in 10 s" "1 title $((CW_TICK + 10))" "$CW_DUE $CW_REASON $CW_NEXT"
+CW_DUE=0
+slow_start title "cw: state=held cards=0 wrote=0"; echo wake > "$UPD/cw_request"; cw_tick; slow_end
+check "beside: held, but a wake came in: the wake stands, 45 s on" "1 wake 1" "$CW_DUE $CW_REASON $([ $((CW_NEXT - CW_TICK)) -ge 43 ] && [ $((CW_NEXT - CW_TICK)) -le 45 ] && echo 1)"
+CW_DUE=0
+slow_start title "cw: state=error cards=0 wrote=0 reason=boom"; slow_end
+check "beside: error: retried in 30 s, as the first try" "1 title 1 $((CW_TICK + 30))" "$CW_DUE $CW_REASON $CW_TRIES $CW_NEXT"
+CW_DUE=0
+slow_start title "cw: state=error cards=0 wrote=0 reason=boom"; cw_due sleep; slow_end
+check "beside: error, but a sleep came in: the count starts afresh" "sleep 0" "$CW_RUN_REASON $CW_RUN_TRIES"
+slow_end; CW_DUE=0
+
+# the memory log's line for a run names that run, not what came in since
+: > "$ML_FLAG"; ML_ON=0; rm -f "$ML_LOG"; slow_start sleep "$ON"; cw_due title; slow_end
+check "beside: the run line has the reason and try of its own run" 1 "$(grep -c '^run .*reason=sleep try=0 | ' "$ML_LOG")"
+slow_end; rm -f "$ML_FLAG" "$ML_LOG"; ML_ON=0; ML_TAGS=""; CW_DUE=0
+
+# the readers survive a run: the background part clears this script's traps
+sleep 300 >/dev/null 2>&1 & _keep=$!; FAKES="$FAKES $_keep"
+slow_start sleep "$ON"; slow_end
+check "beside: a reader is still alive after a run" alive "$(kill -0 "$_keep" 2>/dev/null && echo alive || echo gone)"
+check "beside: the background part drops the inherited traps first" "trap - EXIT TERM INT HUP" "$(extract cw_run_helper | sed -n 2p | sed 's/^ *//; s/ *#.*//')"
+kill "$_keep" 2>/dev/null
+
+# one helper at a time, also across a restart of this script
+mkdir -p "$CW_PROC/4242"; printf 'app_process\0/system/bin\0com.metaljay.cw.Main\0run\0' > "$CW_PROC/4242/cmdline"; echo 4242 > "$CW_RUN_PID"
+: > "$CW_RUN_BASE.111"; : > "$CW_RUN_BASE.111.tmp"; cw_run_clean
+check "restart: leftover answers go, a running helper's pid file stays" "0 yes" "$(ls "$CW_RUN_BASE".* 2>/dev/null | wc -l | tr -d ' ') $([ -e "$CW_RUN_PID" ] && echo yes || echo no)"
+slow_start sleep "$ON"
+check "restart: a helper still running: none started, looked at again in 10 s" "0 0 1 $((CW_TICK + 10))" "$(runs) $CW_RUNNING $CW_DUE $CW_NEXT"
+printf 'some\0other\0program\0' > "$CW_PROC/4242/cmdline"
+cw_run_clean
+check "restart: the pid number now belongs to something else: the file goes" no "$([ -e "$CW_RUN_PID" ] && echo yes || echo no)"
+echo 4242 > "$CW_RUN_PID"; CW_TICK=$((CW_NEXT - 1)); cw_tick
+check "restart: ... and does not hold a run back" "1 1" "$(runs) $CW_RUNNING"
+slow_end
+rm -rf "$CW_PROC"; rm -f "$GATE" "$GATE.x"
+check "start: leftovers are cleared before the loop" 1 "$(grep -c '^cw_run_clean$' "$SERVICE")"
+check "uninstall: removes the helper's files" 1 "$(grep -c 'stremio_voice_cw_run\.\* /data/adb/stremio_voice_cw_helper.pid' "$UNINST")"
+SLOW=0; PV_MASTER=""; CW_DUE=0; CW_READER=$_old_reader; CW_EV_NEXT=$_old_next
+app_process() { echo x >> "$RUNSF"; [ "$ECHO" = 1 ] && { : > "$CW_EV_WIPE"; : > "$CW_EV_LEFT"; }; echo "$OUT"; }
 
 # --- the memory log
 printf 'MemTotal:        1740000 kB\nMemFree:           50000 kB\nMemAvailable:     268476 kB\nSwapTotal:        819196 kB\nSwapFree:          33320 kB\n' > "$ML_MEMINFO"

@@ -15,8 +15,8 @@ if [ -f "${0%/*}/cw.dex" ] && mkdir -p "$CW_KEEP" && cp "${0%/*}/cw.dex" "$CW_KE
 
 # The private memory log and its switch file, if there are any.
 rm -f /data/adb/stremio_voice_memlog /data/adb/stremio_voice_mem.log /data/adb/stremio_voice_mem.log.1
-# What Continue Watching's event reader leaves behind.
-rm -f /data/adb/stremio_voice_cw_switch
+# What Continue Watching's event reader and helper runs leave behind.
+rm -f /data/adb/stremio_voice_cw_switch /data/adb/stremio_voice_cw_run.* /data/adb/stremio_voice_cw_helper.pid
 
 (
     while [ "$(getprop sys.boot_completed)" != "1" ]; do sleep 3; done

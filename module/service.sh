@@ -18,7 +18,7 @@
 #      button to real Alexa for 15 seconds, then takes it back;
 #    - switches the app's TiviMate helper (an accessibility helper limited to TiviMate) on
 #      while TiviMate is the chosen app, and off again otherwise;
-#    - Continue Watching: runs the root helper cw.dex once, and logs one line, when something can have
+#    - Continue Watching: runs the root helper cw.dex once, beside this loop, and logs one line, when something can have
 #      changed: the app asked (a file called "cw_request": the screen went off or on, a card was removed,
 #      a setting changed), a covered app's history changed (every 15 seconds, mode b), Amazon's saved row
 #      changed, or a picture is due to be retried. A run that can wait is put off for a few minutes at most
@@ -1031,10 +1031,10 @@ ml_end() {
     ml_sample; ML_S1=$ML_S
 }
 
-# ml_run ANSWER: the line for one helper run, and the two "after" lines to come.
+# ml_run ANSWER [REASON TRY]: the line for one helper run, and the two "after" lines to come.
 ml_run() {
     [ "$ML_ON" = 1 ] || return 0
-    ml_line "run $(date '+%m-%d %H:%M:%S') up=$ML_UP0..$ML_UP1 reason=$CW_REASON try=$CW_TRIES | before $ML_S0 | end $ML_S1 | $1"
+    ml_line "run $(date '+%m-%d %H:%M:%S') up=$ML_UP0..$ML_UP1 reason=${2:-$CW_REASON} try=${3:-$CW_TRIES} | before $ML_S0 | end $ML_S1 | $1"
     ML_A5=$((CW_TICK + 5)); ML_A15=$((CW_TICK + 15))
 }
 
@@ -1118,6 +1118,15 @@ CW_QUIET_AT=""     # the tick of the last look that held it for that ("" when th
 CW_QUIET_MAX=180   # after this long it runs anyway
 CW_SWITCH_AT=-15   # the tick of the last app switch
 CW_MEMINFO=/proc/meminfo
+CW_RUNNING=0       # 1: a helper run is going on beside the loop (cw_maybe_run starts it, cw_finish ends it)
+CW_RUN_BG=""       # pid of the shell waiting for it
+CW_RUN_REASON=""   # why it was started, and the try number it had
+CW_RUN_TRIES=0
+CW_SAVED_IN_RUN=0  # 1: a covered app saved its history while the helper was going
+CW_RUN_BASE=/data/adb/stremio_voice_cw_run        # the helper's answer (root's own folder), one name per run of this script
+CW_RUN_OUT=$CW_RUN_BASE.$$
+CW_RUN_PID=/data/adb/stremio_voice_cw_helper.pid  # the helper's pid: never two at once, even across a restart of this script
+CW_PROC=/proc
 CW_JOURNAL_SAID=0  # 1: the "journal files missing" hold has been logged (once per stretch)
 CW_TIMEOUT_OK=""   # "": not probed yet; 1: this busybox has a usable timeout; 0: it has not
 CW_LIMIT=180       # seconds a helper run may take before it is killed
@@ -1219,6 +1228,7 @@ cw_history_check() {
     [ "$PV_MASTER" = 0 ] && return 0
     if cw_history_changed; then
         touch "$CW_HIST_MARK"   # before the file is read, so a save during the read is seen next time
+        [ "$CW_RUNNING" = 1 ] && CW_SAVED_IN_RUN=1
         _cw_fp=$(cw_fingerprint)
         if [ -z "$CW_FP" ]; then
             CW_FP=$_cw_fp
@@ -1232,7 +1242,7 @@ cw_history_check() {
     if [ -n "$CW_FP_NEW" ] && [ $((CW_TICK - CW_LAST_TITLE)) -ge 60 ]; then
         CW_FP=$CW_FP_NEW; CW_FP_NEW=""; CW_POS_MOVED=0; CW_LAST_TITLE=$CW_TICK
         cw_due title
-    elif [ "$CW_POS_MOVED" = 1 ] && [ $((CW_TICK - CW_LAST_RUN)) -ge 900 ]; then
+    elif [ "$CW_POS_MOVED" = 1 ] && [ "$CW_RUNNING" = 0 ] && [ $((CW_TICK - CW_LAST_RUN)) -ge 900 ]; then
         cw_read_screen
         if [ "$CW_SCREEN" != off ]; then
             CW_POS_MOVED=0
@@ -1300,9 +1310,11 @@ cw_busy() {
     [ "$_cw_st" -gt 0 ] && [ $((_cw_sf * 20)) -lt "$_cw_st" ]
 }
 
-# Runs the helper once if it is due and the home screen allows it.
+# Starts the helper once if it is due and the home screen allows it. It runs beside the loop, so the voice
+# button is never held up; cw_finish deals with its answer.
 cw_maybe_run() {
     [ "$CW_DUE" = 1 ] || return 0
+    [ "$CW_RUNNING" = 1 ] && return 0   # one at a time: what came in meanwhile runs next
     [ "$CW_TICK" -ge "$CW_NEXT" ] || return 0
     [ -f "$CW_DEX" ] || { CW_DUE=0; return 0; }
     if cw_home_showing; then
@@ -1340,6 +1352,8 @@ cw_maybe_run() {
         return 0
     fi
     CW_JOURNAL_SAID=0
+    # A helper left by an earlier run of this script is waited for.
+    if cw_helper_alive; then CW_NEXT=$((CW_TICK + 10)); return 0; fi
     CW_QUIET=0
     cw_own
     # A time limit, so a slow network can't stall the loop that keeps the voice button working.
@@ -1348,14 +1362,60 @@ cw_maybe_run() {
         if timeout -s KILL 5 true >/dev/null 2>&1; then CW_TIMEOUT_OK=1; else CW_TIMEOUT_OK=0; say "cw: no timeout command here, the helper runs without a time limit"; fi
     fi
     ml_before
+    rm -f "$CW_RUN_OUT" "$CW_RUN_OUT.tmp" "$CW_RUN_PID"
+    CW_DUE=0
+    CW_RUN_REASON=$CW_REASON
+    CW_RUN_TRIES=$CW_TRIES
+    CW_SAVED_IN_RUN=0
+    CW_RUNNING=1
+    cw_run_helper < /dev/null > /dev/null 2>&1 &
+    CW_RUN_BG=$!
+}
+
+# The part that runs beside the loop: the helper, then its exit code, the memory sample at its end and
+# what it printed, to a file cw_finish reads.
+cw_run_helper() {
+    trap - EXIT TERM INT HUP   # this script's own traps would stop the log readers when this part ends
     # At low priority (nice), so a run never takes the processor from something being watched.
-    if [ "$CW_TIMEOUT_OK" = 1 ]; then
-        _cw_all=$(CLASSPATH="$CW_DEX" nice -n 10 timeout -s KILL "$CW_LIMIT" app_process /system/bin com.metaljay.cw.Main run 2>&1)
-    else
-        _cw_all=$(CLASSPATH="$CW_DEX" nice -n 10 app_process /system/bin com.metaljay.cw.Main run 2>&1)
-    fi
+    _cw_all=$(
+        if [ "$CW_TIMEOUT_OK" = 1 ]; then
+            CLASSPATH="$CW_DEX" nice -n 10 timeout -s KILL "$CW_LIMIT" app_process /system/bin com.metaljay.cw.Main run 2>&1 &
+        else
+            CLASSPATH="$CW_DEX" nice -n 10 app_process /system/bin com.metaljay.cw.Main run 2>&1 &
+        fi
+        echo $! > "$CW_RUN_PID"
+        wait $!
+    )
     _cw_rc=$?
     ml_end
+    umask 077   # the answer is root's alone (only from here: the helper's own files, the pictures among them, keep their usual modes)
+    { echo "$_cw_rc"; echo "$ML_UP1"; echo "$ML_S1"; printf '%s\n' "$_cw_all"; } > "$CW_RUN_OUT.tmp" && mv -f "$CW_RUN_OUT.tmp" "$CW_RUN_OUT"
+}
+
+# Is a helper still running? By its pid, and only if that process is still ours.
+cw_helper_alive() {
+    _cw_h=""
+    [ -f "$CW_RUN_PID" ] && read -r _cw_h < "$CW_RUN_PID"
+    case "$_cw_h" in ""|*[!0-9]*) return 1 ;; esac
+    grep -q 'com.metaljay.cw.Main' "$CW_PROC/$_cw_h/cmdline" 2>/dev/null
+}
+
+# At start: what an earlier run of this script left behind. A helper still going keeps its pid file.
+cw_run_clean() {
+    rm -f "$CW_RUN_BASE".*
+    cw_helper_alive || rm -f "$CW_RUN_PID"
+}
+
+# Called once a second: when the helper has answered (or has gone without one), deals with it.
+cw_finish() {
+    [ "$CW_RUNNING" = 1 ] || return 0
+    # the file is looked for again after the process: it may have written and ended in between
+    [ -f "$CW_RUN_OUT" ] || ! kill -0 "$CW_RUN_BG" 2>/dev/null || return 0
+    CW_RUNNING=0
+    _cw_rc=1; _cw_all=""; ML_UP1=""; ML_S1=""
+    [ -f "$CW_RUN_OUT" ] && { read -r _cw_rc; IFS= read -r ML_UP1; IFS= read -r ML_S1; _cw_all=$(cat); } < "$CW_RUN_OUT"
+    rm -f "$CW_RUN_OUT" "$CW_RUN_OUT.tmp"
+    cw_helper_alive || rm -f "$CW_RUN_PID"
     # Our own signal makes Amazon log the same "removing the row" line a wipe does, a second or two before
     # the run ends: what the event reader caught during the run is our own echo, not news.
     rm -f "$CW_EV_WIPE" "$CW_EV_LEFT"
@@ -1376,49 +1436,52 @@ cw_maybe_run() {
             ;;
     esac
     cw_own
-    say "$_cw_out [$CW_REASON]"
-    ml_run "$_cw_out"
+    say "$_cw_out [$CW_RUN_REASON]"
+    ml_run "$_cw_out" "$CW_RUN_REASON" "$CW_RUN_TRIES"
     CW_LAST_RUN=$CW_TICK
     CW_STAMP=$(cw_cache_stamp)   # taken after the run, so our own write doesn't count as Amazon's change
     # A picture still waiting for a retry ("art=<seconds>"): look again then, but not within 2 minutes.
     _cw_a=""
     case "$_cw_out" in *" art="*) _cw_a=${_cw_out#* art=}; _cw_a=${_cw_a%% *} ;; esac
     case "$_cw_a" in ""|*[!0-9]*) CW_ART_AT=0 ;; *) [ "$_cw_a" -lt 120 ] && _cw_a=120; CW_ART_AT=$((CW_TICK + _cw_a)) ;; esac
+    # CW_DUE=1 here means a request came in during the run: it is kept and runs next, whatever this one said.
     case "$_cw_out" in
         *"state=held"*)
             # The helper found the home screen in front just before writing (the downloads took a
             # while): nothing was written. Look again in 10 seconds; not a failure, so no retry count.
-            CW_NEXT=$((CW_TICK + 10))
+            if [ "$CW_DUE" != 1 ]; then CW_DUE=1; CW_REASON=$CW_RUN_REASON; CW_NEXT=$((CW_TICK + 10)); fi
             ;;
         *"state=waiting"*)
             # The row is missing (Amazon is downloading it again, which can take a long while after it
             # dropped the row in the night). Timed retries never helped: it comes back when Amazon's cache
             # files change, so watch those (cw_watch_check), further apart each time it is still missing.
             CW_LAST=waiting
-            CW_DUE=0
-            CW_TRIES=0
-            CW_WATCH=1
             CW_MISS=$((CW_MISS + 1))
+            # (a title, a position or a wipe is no reason to run while the row is missing: see cw_due)
+            case "$CW_REASON" in title|minute|wipe|stamp) CW_DUE=0 ;; esac
+            if [ "$CW_DUE" != 1 ]; then CW_TRIES=0; CW_WATCH=1; fi
             ;;
         *"state=error"*)
             # Something failed: try again after 30 seconds, three times. After that it waits for the
             # 30-minute check. The next sleep, wake or other request starts the count afresh.
             CW_LAST=error
-            CW_TRIES=$((CW_TRIES + 1))
-            if [ "$CW_TRIES" -lt 4 ] && [ "$CW_WATCH" = 0 ]; then
-                CW_NEXT=$((CW_TICK + 30))
-            else
-                CW_DUE=0; CW_TRIES=0
+            if [ "$CW_DUE" != 1 ]; then
+                CW_TRIES=$((CW_RUN_TRIES + 1))
+                if [ "$CW_TRIES" -lt 4 ] && [ "$CW_WATCH" = 0 ]; then
+                    CW_DUE=1; CW_REASON=$CW_RUN_REASON; CW_NEXT=$((CW_TICK + 30))
+                else
+                    CW_TRIES=0
+                fi
             fi
             ;;
         *)
             # state=on, off or paused (anything else was made an error above); "paused" stops here too, nothing to retry
             CW_LAST=ok
             CW_WATCH=0
-            CW_DUE=0
-            CW_TRIES=0
             CW_MISS=0
-            case "$_cw_out" in *"state=on"*) CW_POS_MOVED=0 ;; esac   # it read the positions too
+            [ "$CW_DUE" = 1 ] || CW_TRIES=0
+            # it read the positions too, unless one was saved while it was going
+            case "$_cw_out" in *"state=on"*) [ "$CW_SAVED_IN_RUN" = 1 ] || CW_POS_MOVED=0 ;; esac
             ;;
     esac
 }
@@ -1433,6 +1496,7 @@ cw_cache_stamp() {
 # last run failed. (It used to run every time. A picture waiting for a retry has its own timer,
 # CW_ART_AT in cw_tick, so it does not need this.)
 cw_refresh_check() {
+    [ "$CW_RUNNING" = 1 ] && return 0   # (our own write is changing Amazon's files)
     if [ "$(cw_cache_stamp)" != "$CW_STAMP" ] || [ "$CW_LAST" = error ]; then
         cw_due refresh
     fi
@@ -1443,6 +1507,7 @@ cw_refresh_check() {
 # what makes Amazon write). Each run that still finds it missing doubles that: 5, 10, 20, then 30 minutes.
 cw_watch_check() {
     [ "$CW_WATCH" = 1 ] || return 0
+    [ "$CW_RUNNING" = 1 ] && return 0
     case "$CW_MISS" in 0|1) _cw_gap=300 ;; 2) _cw_gap=600 ;; 3) _cw_gap=1200 ;; *) _cw_gap=1800 ;; esac
     [ $((CW_TICK - CW_LAST_RUN)) -ge "$_cw_gap" ] || return 0
     [ "$(cw_cache_stamp)" != "$CW_STAMP" ] && cw_due stamp
@@ -1552,6 +1617,8 @@ cw_events_tick() {
         rm -f "$CW_EV_SWITCH"
         [ "$CW_TICK" -ge "$CW_EV_IGNORE" ] && CW_SWITCH_AT=$CW_TICK
     fi
+    # While the helper is going, what is caught is left for cw_finish to throw away (our own echo).
+    [ "$CW_RUNNING" = 1 ] && return 0
     [ -e "$CW_EV_WIPE" ] || [ -e "$CW_EV_LEFT" ] || return 0
     if [ "$CW_TICK" -lt "$CW_EV_IGNORE" ]; then rm -f "$CW_EV_WIPE" "$CW_EV_LEFT"; return 0; fi
     if [ -e "$CW_EV_WIPE" ]; then
@@ -1580,6 +1647,7 @@ cw_events_tick() {
 cw_tick() {
     CW_TICK=$((CW_TICK + 1))
     ml_tick
+    cw_finish
     [ -f "$UPD/cw_request" ] && cw_take_request
     cw_events_tick
     [ $((CW_TICK % 15)) -eq 0 ] && cw_history_check
@@ -1628,6 +1696,7 @@ cw_due boot
 # The keyboard watcher (a logcat reader) never outlives this script. One left by an earlier run is stopped now.
 kb_reader_stop
 cw_reader_stop
+cw_run_clean
 trap 'kb_reader_stop; cw_reader_stop' EXIT
 trap 'kb_reader_stop; cw_reader_stop; exit 0' TERM INT HUP
 alive_run=0   # checks in a row that the app was running
