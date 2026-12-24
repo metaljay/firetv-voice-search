@@ -1,6 +1,6 @@
 #!/bin/sh
 # Checks the Open Shelf / store listing files (fastlane/metadata/android/en-US) exist with the right
-# pixel sizes, and that the three version pins agree. Plain sh; run: sh test/store_art_test.sh (build.sh test does)
+# pixel sizes, that the three version pins agree, and the app manifest's graphics settings. Plain sh; run: sh test/store_art_test.sh (build.sh test does)
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 M="$ROOT/fastlane/metadata/android/en-US"
 fail=0
@@ -24,5 +24,16 @@ check "store art: title.txt" "Voice Search" "$(cat "$M/title.txt" 2>/dev/null)"
 check "version: app" "2.9.1.1 18" "$(sed -n 's/.*android:versionName="\([^"]*\)".*/\1/p' "$ROOT/app/AndroidManifest.xml" | head -n 1) $(sed -n 's/.*android:versionCode="\([0-9]*\)".*/\1/p' "$ROOT/app/AndroidManifest.xml" | head -n 1)"
 check "version: add-on" "2.9.1.1 18" "$(sed -n 's/^version=//p' "$ROOT/module/module.prop") $(sed -n 's/^versionCode=//p' "$ROOT/module/module.prop")"
 check "version: setup app (its code goes up every release)" "2.9.1.1 6" "$(sed -n 's/.*android:versionName="\([^"]*\)".*/\1/p' "$ROOT/tile/AndroidManifest.xml" | head -n 1) $(sed -n 's/.*android:versionCode="\([0-9]*\)".*/\1/p' "$ROOT/tile/AndroidManifest.xml" | head -n 1)"
+
+# Graphics memory: off for the application (so the windows the services open hold none), on for every activity
+# (comments are dropped first: one mentions the attribute)
+tags() { # the manifest's opening tags of one kind, one per line
+    awk -v tag="$1" '{ all = all $0 " " }
+        END { while ((a = index(all, "<!--")) > 0) { b = index(substr(all, a), "-->"); all = substr(all, 1, a - 1) substr(all, a + b + 2) }
+              n = split(all, part, "<"); for (i = 1; i <= n; i++) if (part[i] ~ ("^" tag "[ >]")) { sub(/>.*/, "", part[i]); print part[i] } }' "$ROOT/app/AndroidManifest.xml"
+}
+check "graphics: off for the application" 1 "$(tags application | grep -c 'android:hardwareAccelerated="false"')"
+check "graphics: there are activities to check" yes "$([ "$(tags activity | wc -l)" -gt 0 ] && echo yes || echo no)"
+check "graphics: on for every activity" "$(tags activity | wc -l | tr -d ' ')" "$(tags activity | grep -c 'android:hardwareAccelerated="true"')"
 
 [ "$fail" -eq 0 ] && echo "All store listing and version cases pass." || { echo "$fail store listing / version case(s) FAILED."; exit 1; }

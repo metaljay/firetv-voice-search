@@ -26,7 +26,11 @@
     <uses-feature android:name="android.software.leanback" android:required="false" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
 
+    <!-- hardwareAccelerated is off here and on for every activity: only the windows our services open (the
+         listening bar, the TiviMate card) are then drawn without the graphics chip, which gives back about
+         12 MB of memory held for as long as the service runs. A new activity needs its own "true". -->
     <application
+        android:hardwareAccelerated="false"
         android:label="Voice Search"
         android:icon="@drawable/ic_voice"
         android:banner="@drawable/banner"
@@ -65,6 +69,7 @@
              screen hides system apps anyway, and home screens that show them would list
              Voice Search twice (once for this app, once for the tile). -->
         <activity
+            android:hardwareAccelerated="true"
             android:name=".ChooserActivity"
             android:exported="true"
             android:label="Voice Search"
@@ -72,6 +77,7 @@
 
         <!-- The Updates screen: opened from the settings screen or the update notification. -->
         <activity
+            android:hardwareAccelerated="true"
             android:name=".UpdatesActivity"
             android:exported="false"
             android:label="Voice Search updates"
@@ -79,6 +85,7 @@
 
         <!-- The Continue Watching page: opened from the Continue Watching row of the settings screen. -->
         <activity
+            android:hardwareAccelerated="true"
             android:name=".CwSettingsActivity"
             android:exported="false"
             android:label="Voice Search Continue Watching"
@@ -86,6 +93,7 @@
 
         <!-- "Support Voice Search": a QR code for the Buy Me a Coffee page. Nothing is sent. -->
         <activity
+            android:hardwareAccelerated="true"
             android:name=".SupportActivity"
             android:exported="false"
             android:label="Support Voice Search"
@@ -93,6 +101,7 @@
 
         <!-- "Send a problem report": opened from the settings screen. -->
         <activity
+            android:hardwareAccelerated="true"
             android:name=".ReportActivity"
             android:exported="false"
             android:label="Send a problem report"
@@ -110,6 +119,7 @@
              card's title in its app, or remove that card. Has no screen of its own except a brief
              "Removing" cover. -->
         <activity
+            android:hardwareAccelerated="true"
             android:name=".CardActivity"
             android:exported="true"
             android:excludeFromRecents="true"
@@ -119,6 +129,7 @@
 
         <!-- The pick-list, opened only by the service. -->
         <activity
+            android:hardwareAccelerated="true"
             android:name=".ResultsActivity"
             android:exported="false"
             android:excludeFromRecents="true"
