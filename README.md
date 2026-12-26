@@ -2,7 +2,7 @@
 
 <a href="https://buymeacoffee.com/metaljay"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me a Coffee" height="40"></a>
 
-**Free.** Works with Stremio, Nuvio, WuPlay, TiviMate, SmartTube and Amazon's own search. Needs a rooted Fire TV Stick: [is mine suitable?](#root-your-fire-tv)
+**Free.** Works with Stremio, Nuvio, WuPlay, TiviMate, SmartTube, Metrolist (music) and Amazon's own search. Needs a rooted Fire TV Stick: [is mine suitable?](#root-your-fire-tv)
 
 ## What you get
 
@@ -26,6 +26,7 @@
 |---|---|
 | “Bluey” | Your usual app opens on Bluey |
 | “Peppa Pig on SmartTube” | SmartTube searches, just this once |
+| “Michael Jackson on Metrolist” | Metrolist searches for the music |
 | “Sky News channel” | TiviMate lines up the live channel: press OK to watch |
 | “The Crown on Netflix” | Amazon’s results open (Netflix can’t be searched directly) |
 | “Alexa” | Your next press goes to Alexa |
@@ -42,7 +43,7 @@
 **What you need**
 
 - A Fire TV Stick rooted with Magisk (see [Root your Fire TV](#root-your-fire-tv))
-- Stremio, Nuvio, WuPlay, TiviMate or SmartTube, or none of them and just use Amazon’s search
+- Stremio, Nuvio, WuPlay, TiviMate, SmartTube or Metrolist, or none of them and just use Amazon’s search
 - Built and tested on a Fire TV Stick 4K Max (2nd gen), Fire OS 8.1.8.5. People report it working on a 4K Plus and a Cube (3rd gen). [Details](docs/GUIDE.md#tested-on)
 
 ## Root your Fire TV

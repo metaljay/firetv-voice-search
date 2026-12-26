@@ -128,7 +128,7 @@ public class TargetsTest {
         check("named: null", null, Targets.named(null));
 
         boolean order = Arrays.equals(Targets.ALL,
-                new Target[] {Targets.STREMIO, Targets.NUVIO, Targets.WUPLAY, Targets.TIVIMATE, Targets.SMARTTUBE, Targets.AMAZON});
+                new Target[] {Targets.STREMIO, Targets.NUVIO, Targets.WUPLAY, Targets.TIVIMATE, Targets.SMARTTUBE, Targets.METROLIST, Targets.AMAZON});
         if (!order) failures++;
         System.out.println((order ? "PASS " : "FAIL ") + "ALL order = settings order, YouTube not in it");
 
@@ -168,6 +168,23 @@ public class TargetsTest {
         check("nothing saved, Stremio and SmartTube (Stremio first)", Targets.STREMIO,
                 Targets.choose(null, installed(stremio, Targets.SMARTTUBE.packageName)));
 
+        // Metrolist (issue #2): the music app takes a YouTube Music search link
+        String metrolist = Targets.METROLIST.packageName;
+        boolean metro = Targets.METROLIST.mode == Targets.Mode.APP_SEARCH
+                && "com.metrolist.music".equals(metrolist) && "metrolist".equals(Targets.METROLIST.id)
+                && "https://music.youtube.com/search?q=".equals(Targets.METROLIST.searchLink);
+        if (!metro) failures++;
+        System.out.println((metro ? "PASS " : "FAIL ") + "Metrolist entry");
+        check("named: michael jackson on metrolist", Targets.METROLIST, Targets.named("michael jackson on metrolist"));
+        check("named: play michael jackson on Metro List please", Targets.METROLIST, Targets.named("Play Michael Jackson on Metro List, please"));
+        check("named: metrolist (no words before)", null, Targets.named("metrolist"));
+        check("saved Metrolist, Metrolist installed", Targets.METROLIST,
+                Targets.choose("metrolist", installed(stremio, metrolist)));
+        check("saved Metrolist, Metrolist removed", Targets.STREMIO,
+                Targets.choose("metrolist", installed(stremio)));
+        check("nothing saved, Stremio and Metrolist (Stremio first)", Targets.STREMIO,
+                Targets.choose(null, installed(stremio, metrolist)));
+
         String launcher = Targets.AMAZON.packageName;
         check("saved Amazon search, launcher present", Targets.AMAZON,
                 Targets.choose("amazon", installed(stremio, launcher)));
@@ -192,7 +209,7 @@ public class TargetsTest {
         for (Target t : new Target[] {Targets.STREMIO, Targets.NUVIO, Targets.WUPLAY}) {
             checkS("title check on for " + t.id, "true", String.valueOf(t.checksTitles()));
         }
-        for (Target t : new Target[] {Targets.SMARTTUBE, Targets.TIVIMATE, Targets.AMAZON, Targets.NETFLIX, Targets.YOUTUBE}) {
+        for (Target t : new Target[] {Targets.SMARTTUBE, Targets.METROLIST, Targets.TIVIMATE, Targets.AMAZON, Targets.NETFLIX, Targets.YOUTUBE}) {
             checkS("title check off for " + t.id, "false", String.valueOf(t.checksTitles()));
         }
 

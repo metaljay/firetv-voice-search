@@ -62,8 +62,8 @@ public final class Targets {
 
         /**
          * True for the apps that look titles up in a catalogue (Stremio, Nuvio, WuPlay): what was heard
-         * is checked against titles searched for before. Never for SmartTube, TiviMate, Amazon search
-         * or the open-only apps.
+         * is checked against titles searched for before. Never for SmartTube, Metrolist, TiviMate,
+         * Amazon search or the open-only apps.
          */
         public boolean checksTitles() {
             return this == STREMIO || this == NUVIO || this == WUPLAY;
@@ -94,6 +94,15 @@ public final class Targets {
             "smarttube", "SmartTube", "org.smarttube.stable", Mode.APP_SEARCH,
             "YouTube videos", "https://www.youtube.com/results?search_query=",
             "smarttube", "smart tube");
+
+    /**
+     * Metrolist (YouTube Music). Its own SEARCH action drops the words, but it runs a YouTube Music
+     * search link sent to it, whether it is closed or already open (tested by a user, issue #2).
+     */
+    public static final Target METROLIST = new Target(
+            "metrolist", "Metrolist", "com.metrolist.music", Mode.APP_SEARCH,
+            "Music", "https://music.youtube.com/search?q=",
+            "metrolist", "metro list");
 
     /**
      * Amazon's own search results screen (in the home-screen app). Needs the platform permission
@@ -134,7 +143,7 @@ public final class Targets {
             "amazon prime video", "prime video", "amazon prime", "amazon");
 
     /** In order of preference when nothing has been chosen. */
-    public static final Target[] ALL = {STREMIO, NUVIO, WUPLAY, TIVIMATE, SMARTTUBE, AMAZON};
+    public static final Target[] ALL = {STREMIO, NUVIO, WUPLAY, TIVIMATE, SMARTTUBE, METROLIST, AMAZON};
 
     /** Apps that can be named but have no search: they are only opened. Never the default. */
     public static final Target[] NO_SEARCH = {NETFLIX, DISNEY, IPLAYER, CHANNEL4, MY5, YOUTUBE, PRIME};
