@@ -20,7 +20,7 @@ On a stock stick the voice button belongs to Alexa. Say a plain title and you la
 
 ### What it does
 
-- **Hold the voice button:** a bar appears along the bottom of the screen and Alexa's usual listening sounds play. Whatever is playing is turned down while you speak (Voice Search asks Android for the sound for a moment and gives it back as soon as your words arrive). If you let go too soon to have said anything, the bar says "Hold the button while you speak".
+- **Hold the voice button:** a bar appears along the bottom of the screen and Alexa's usual listening sounds play. Whatever is playing is asked to go quiet while you speak (Voice Search asks Android for the sound for a moment and gives it back as soon as your words arrive; whether the programme pauses, turns itself down or carries on is up to its app). If you let go too soon to have said anything, the bar says "Hold the button while you speak".
 - **Let go:** lead-ins and tails such as "play", "watch", "search for" and "on Stremio" are dropped, and the words left are searched in your chosen app, or in the app you named at the end ("Bluey on Stremio", "Peppa Pig on SmartTube", "Frozen in Nuvio"). The chosen app:
   - **Stremio** opens on its own search results.
   - **Nuvio** has no way for another app to start a search, so a row of matching posters appears instead (films and TV together, best matches first). Pick one with the remote and Nuvio opens on it. Back closes the row.
